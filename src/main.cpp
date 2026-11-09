@@ -859,8 +859,16 @@ bool MonitorApp::start_worker() {
   if (application == nullptr || state_store == nullptr || worker.joinable())
     return false;
   try {
-    worker =
-        std::jthread([this](std::stop_token token) { sample_loop(token); });
+    worker = std::jthread([this](std::stop_token token) {
+      try {
+        sample_loop(token);
+      } catch (...) {
+        std::fputs(
+            "plainroot-system-monitor: sampling worker stopped after an "
+            "unexpected exception\n",
+            stderr);
+      }
+    });
     return true;
   } catch (const std::system_error &) {
     return false;
