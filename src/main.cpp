@@ -1,4 +1,5 @@
 #include "monitor_model.hpp"
+#include "application_manifest.hpp"
 
 #include <plainroot/graph_lua/graph_lua.h>
 #include <plainroot/i18n/i18n.h>
@@ -297,6 +298,7 @@ struct MonitorApp {
   plainroot_toolkit_application *application = nullptr;
   plainroot_toolkit_window *window = nullptr;
   plainroot_toolkit_navigation_host *navigation_host = nullptr;
+  plainroot::system_monitor::ApplicationManifest manifest;
   std::array<plainroot_toolkit_lua_view *, 4> lua_views{};
   plainroot_state_store *state_store = nullptr;
   plainroot_state_key_v1 paused_key{};
@@ -579,14 +581,6 @@ bool create_graph_pages(MonitorApp &app) {
   const auto tr = [](const char *context, const char *text) {
     return localized(context, text);
   };
-  const std::string overview =
-      tr("System monitor navigation destination", "Overview");
-  const std::string cpu_page_label =
-      tr("System monitor navigation destination", "CPU");
-  const std::string memory_page_label =
-      tr("System monitor navigation destination", "Memory");
-  const std::string network_page_label =
-      tr("System monitor navigation destination", "Network");
   auto *overview_page = make_page(app.context);
   auto *cpu_page = make_page(app.context);
   auto *memory_page = make_page(app.context);
@@ -600,11 +594,25 @@ bool create_graph_pages(MonitorApp &app) {
   view_options.translate = translate_lua_message;
   view_options.application = app.application;
   view_options.state_store = app.state_store;
+  app.manifest.configure_view_options(&view_options);
   std::array<char, 512> error{};
+  std::string manifest_error;
+  if (!app.manifest.validate_views(app.context, view_options,
+                                   &manifest_error)) {
+    std::fprintf(stderr, "plainroot-system-monitor: %s: %s\n",
+                 localized("System monitor error",
+                           "Unable to validate the monitor interface.")
+                     .c_str(),
+                 manifest_error.c_str());
+    return false;
+  }
   const auto create_lua_view = [&](size_t index, plainroot_ui_widget *page,
-                                   const char *file) {
+                                   std::string_view resource_id) {
+    const auto *path = app.manifest.view_path(resource_id);
+    if (path == nullptr)
+      return false;
     if (plainroot_toolkit_lua_view_create_v1(
-            app.context, page, (app.data_dir / file).c_str(), &view_options,
+            app.context, page, path->c_str(), &view_options,
             &app.lua_views[index], error.data(), error.size()) !=
         PLAINROOT_TOOLKIT_LUA_RESULT_OK) {
       std::fprintf(stderr, "plainroot-system-monitor: %s: %s\n",
@@ -616,10 +624,10 @@ bool create_graph_pages(MonitorApp &app) {
     }
     return true;
   };
-  if (!create_lua_view(0, overview_page, "monitor.ui.lua") ||
-      !create_lua_view(1, cpu_page, "cpu.ui.lua") ||
-      !create_lua_view(2, memory_page, "memory.ui.lua") ||
-      !create_lua_view(3, network_page, "network.ui.lua") ||
+  if (!create_lua_view(0, overview_page, "overview") ||
+      !create_lua_view(1, cpu_page, "cpu") ||
+      !create_lua_view(2, memory_page, "memory") ||
+      !create_lua_view(3, network_page, "network") ||
       plainroot_toolkit_lua_view_set_boolean_changed_v1(
           app.lua_views[0], lua_boolean_changed, &app, error.data(),
           error.size()) != PLAINROOT_TOOLKIT_LUA_RESULT_OK)
@@ -691,19 +699,71 @@ bool create_graph_pages(MonitorApp &app) {
       !load_graph_panel(app, app.panels[4], slot(3, "network_graph")))
     return false;
 
-  const auto add_destination = [&](uint32_t id, const std::string &label,
-                                   uint32_t icon, plainroot_ui_widget *page) {
-    return plainroot_toolkit_navigation_host_add_destination_v2(
-               app.navigation_host, id, label.data(),
-               static_cast<uint32_t>(label.size()), icon,
-               page) == PLAINROOT_TOOLKIT_RESULT_OK;
+  plainroot_toolkit_lua_navigation_manifest_v1 navigation{};
+  navigation.struct_size = sizeof(navigation);
+  if (plainroot_toolkit_lua_view_get_navigation_v1(app.lua_views[0],
+                                                    &navigation) !=
+          PLAINROOT_TOOLKIT_LUA_RESULT_OK ||
+      navigation.destination_count == 0 ||
+      navigation.application_title_utf8 == nullptr ||
+      navigation.open_navigation_utf8 == nullptr ||
+      navigation.close_navigation_utf8 == nullptr ||
+      navigation.start_destination_utf8 == nullptr ||
+      std::string_view(navigation.application_title_utf8,
+                       navigation.application_title_length) !=
+          app.manifest.window_title() ||
+      std::string_view(navigation.start_destination_utf8,
+                       navigation.start_destination_length) !=
+          app.manifest.initial_route())
+    return false;
+
+  plainroot_toolkit_navigation_adaptive_options_v1 adaptive{};
+  adaptive.struct_size = sizeof(adaptive);
+  adaptive.open_navigation_utf8 = navigation.open_navigation_utf8;
+  adaptive.open_navigation_length = navigation.open_navigation_length;
+  adaptive.close_navigation_utf8 = navigation.close_navigation_utf8;
+  adaptive.close_navigation_length = navigation.close_navigation_length;
+  if (plainroot_toolkit_navigation_host_set_adaptive_v1(
+          app.navigation_host, &adaptive) != PLAINROOT_TOOLKIT_RESULT_OK)
+    return false;
+
+  const std::pair<std::string_view, plainroot_ui_widget *> pages[]{
+      {"overview", overview_page}, {"cpu", cpu_page},
+      {"memory", memory_page},   {"network", network_page},
   };
-  return add_destination(1, overview, PLAINROOT_UI_ICON_HOME, overview_page) &&
-         add_destination(2, cpu_page_label, PLAINROOT_UI_ICON_INFO, cpu_page) &&
-         add_destination(3, memory_page_label, PLAINROOT_UI_ICON_SETTINGS,
-                         memory_page) &&
-         add_destination(4, network_page_label, PLAINROOT_UI_ICON_MORE,
-                         network_page);
+  uint32_t start_destination_id = 0;
+  for (uint32_t index = 0; index < navigation.destination_count; ++index) {
+    plainroot_toolkit_lua_navigation_destination_v1 destination{};
+    destination.struct_size = sizeof(destination);
+    if (plainroot_toolkit_lua_view_get_navigation_destination_v1(
+            app.lua_views[0], index, &destination) !=
+            PLAINROOT_TOOLKIT_LUA_RESULT_OK ||
+        destination.route_id_utf8 == nullptr ||
+        destination.label_utf8 == nullptr || destination.tab_count != 0 ||
+        destination.page_id_utf8 == nullptr)
+      return false;
+    const std::string_view page_id(destination.page_id_utf8,
+                                   destination.page_id_length);
+    const std::string_view route_id(destination.route_id_utf8,
+                                    destination.route_id_length);
+    const auto *route_view = app.manifest.route_view_id(route_id);
+    const auto page = std::find_if(
+        std::begin(pages), std::end(pages),
+        [page_id](const auto &entry) { return entry.first == page_id; });
+    if (route_view == nullptr || *route_view != page_id ||
+        page == std::end(pages) ||
+        plainroot_toolkit_navigation_host_add_destination_v2(
+            app.navigation_host, destination.destination_id,
+            destination.label_utf8, destination.label_length,
+            destination.icon, page->second) != PLAINROOT_TOOLKIT_RESULT_OK)
+      return false;
+    if (route_id == app.manifest.initial_route())
+      start_destination_id = destination.destination_id;
+  }
+  return start_destination_id != 0 &&
+         plainroot_toolkit_navigation_host_set_active_v1(
+             app.navigation_host, start_destination_id) ==
+             PLAINROOT_TOOLKIT_RESULT_OK;
 }
 
 plainroot_render_text_context *
@@ -1144,6 +1204,16 @@ bool create_monitor(MonitorApp &monitor) {
     std::fprintf(stderr, "plainroot-system-monitor: %s\n", error.data());
     return false;
   }
+  std::string manifest_error;
+  if (!monitor.manifest.load(monitor.data_dir, translate_lua_message, nullptr,
+                             &manifest_error)) {
+    std::fprintf(stderr, "plainroot-system-monitor: %s: %s\n",
+                 localized("System monitor error",
+                           "Unable to load the monitor application manifest.")
+                     .c_str(),
+                 manifest_error.c_str());
+    return false;
+  }
   if (plainroot_toolkit_application_follow_active_theme_v1(
           monitor.application, monitor.context, error.data(), error.size()) !=
       PLAINROOT_TOOLKIT_RESULT_OK)
@@ -1152,27 +1222,14 @@ bool create_monitor(MonitorApp &monitor) {
                            "Unable to follow the active desktop theme.")
                      .c_str());
 
-  const std::string title =
-      localized("System monitor window title", "System Monitor");
   plainroot_toolkit_navigation_host_options_v1 navigation_options{};
   navigation_options.struct_size = sizeof(navigation_options);
-  navigation_options.application_title_utf8 = title.data();
+  navigation_options.application_title_utf8 =
+      monitor.manifest.window_title().data();
   navigation_options.application_title_length =
-      static_cast<uint32_t>(title.size());
+      static_cast<uint32_t>(monitor.manifest.window_title().size());
   if (plainroot_toolkit_navigation_host_create_v1(
           monitor.context, &navigation_options, &monitor.navigation_host) !=
-      PLAINROOT_TOOLKIT_RESULT_OK)
-    return false;
-  const std::string open_navigation =
-      localized("System monitor navigation", "Open navigation");
-  const std::string close_navigation =
-      localized("System monitor navigation", "Close navigation");
-  const plainroot_toolkit_navigation_adaptive_options_v1 adaptive_options{
-      sizeof(plainroot_toolkit_navigation_adaptive_options_v1),
-      open_navigation.data(), static_cast<uint32_t>(open_navigation.size()),
-      close_navigation.data(), static_cast<uint32_t>(close_navigation.size())};
-  if (plainroot_toolkit_navigation_host_set_adaptive_v1(monitor.navigation_host,
-                                                        &adaptive_options) !=
       PLAINROOT_TOOLKIT_RESULT_OK)
     return false;
   auto *root =
@@ -1185,8 +1242,8 @@ bool create_monitor(MonitorApp &monitor) {
 
   plainroot_toolkit_window_options_v1 window_options{};
   window_options.struct_size = sizeof(window_options);
-  window_options.title = title.c_str();
-  window_options.app_id = "org.plainroot.SystemMonitor";
+  window_options.title = monitor.manifest.window_title().c_str();
+  window_options.app_id = monitor.manifest.application_id().c_str();
   window_options.initial_width = 1200;
   window_options.initial_height = 800;
   window_options.minimum_width = 360;

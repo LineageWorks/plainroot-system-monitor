@@ -1,5 +1,62 @@
 return {
   api_version = 1,
+  navigation = {
+    application_title = {
+      message = "System Monitor",
+      context = "System monitor window title",
+    },
+    open_navigation = {
+      message = "Open navigation",
+      context = "System monitor navigation",
+    },
+    close_navigation = {
+      message = "Close navigation",
+      context = "System monitor navigation",
+    },
+    start_destination = "overview",
+    destinations = {
+      {
+        id = 1,
+        route_id = "overview",
+        label = {
+          message = "Overview",
+          context = "System monitor navigation destination",
+        },
+        icon = "home",
+        page = "overview",
+      },
+      {
+        id = 2,
+        route_id = "cpu",
+        label = {
+          message = "CPU",
+          context = "System monitor navigation destination",
+        },
+        icon = "info",
+        page = "cpu",
+      },
+      {
+        id = 3,
+        route_id = "memory",
+        label = {
+          message = "Memory",
+          context = "System monitor navigation destination",
+        },
+        icon = "settings",
+        page = "memory",
+      },
+      {
+        id = 4,
+        route_id = "network",
+        label = {
+          message = "Network",
+          context = "System monitor navigation destination",
+        },
+        icon = "more",
+        page = "network",
+      },
+    },
+  },
   root = {
     type = "padding",
     padding = 16,

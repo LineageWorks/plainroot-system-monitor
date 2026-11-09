@@ -13,7 +13,7 @@ project(
 )
 
 toolkit_dep = dependency('plainroot-toolkit', version: '>= 0.22.0')
-toolkit_lua_dep = dependency('plainroot-toolkit-lua', version: '>= 0.1.0')
+toolkit_lua_dep = dependency('plainroot-toolkit-lua', version: '>= 0.9.0')
 graph_view_dep = dependency('plainroot-toolkit-graph-view', version: '>= 0.1.0')
 graph_lua_dep = dependency('plainroot-graph-lua', version: '>= 0.1.0')
 system_info_dep = dependency('plainroot-system-info', version: '>= 0.1.0')
@@ -33,6 +33,7 @@ monitor_cpp_args = [
 monitor_app = executable(
   'plainroot-system-monitor',
   'src/main.cpp',
+  'src/application_manifest.cpp',
   'src/monitor_model.cpp',
   'src/translation_strings.cpp',
   dependencies: [toolkit_dep, toolkit_lua_dep, graph_view_dep, graph_lua_dep,
@@ -43,6 +44,7 @@ monitor_app = executable(
 )
 
 install_data(
+  'data/application.lua',
   'data/monitor.ui.lua',
   'data/cpu.ui.lua',
   'data/memory.ui.lua',
@@ -62,3 +64,15 @@ monitor_model_tests = executable(
   include_directories: include_directories('src'),
 )
 test('system monitor bounded histories and network rates', monitor_model_tests)
+
+manifest_tests = executable(
+  'plainroot-system-monitor-manifest-tests',
+  'tests/application_manifest_test.cpp',
+  'src/application_manifest.cpp',
+  include_directories: include_directories('src'),
+  dependencies: [toolkit_lua_dep],
+  cpp_args: [
+    '-DPLAINROOT_SYSTEM_MONITOR_TEST_DATA_DIR="' + source_data_dir + '"',
+  ],
+)
+test('system monitor manifest paths stay in the app bundle', manifest_tests)
