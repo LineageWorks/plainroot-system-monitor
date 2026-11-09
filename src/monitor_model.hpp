@@ -1,0 +1,61 @@
+#ifndef PLAINROOT_SYSTEM_MONITOR_MODEL_HPP
+#define PLAINROOT_SYSTEM_MONITOR_MODEL_HPP
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace plainroot::system_monitor {
+
+inline constexpr std::size_t kHistoryCapacity = 300;
+inline constexpr uint64_t kHistoryWindowNs = 300'000'000'000ULL;
+
+struct TimedValue {
+  uint64_t timestamp_ns = 0;
+  uint64_t datum_id = 0;
+  double value = 0.0;
+};
+
+struct GraphSample {
+  double x = 0.0;
+  double y = 0.0;
+  uint64_t datum_id = 0;
+  uint32_t valid = 1;
+};
+
+class History final {
+ public:
+  bool append(uint64_t timestamp_ns, double value) noexcept;
+  std::size_t size() const noexcept { return size_; }
+  std::vector<GraphSample> graph_samples() const;
+
+ private:
+  std::array<TimedValue, kHistoryCapacity> values_{};
+  std::size_t begin_ = 0;
+  std::size_t size_ = 0;
+  uint64_t next_datum_id_ = 1;
+};
+
+struct NetworkCounter {
+  uint32_t interface_index = 0;
+  std::string interface_name;
+  uint64_t receive_bytes = 0;
+  uint64_t transmit_bytes = 0;
+  uint64_t timestamp_ns = 0;
+};
+
+struct NetworkRates {
+  double receive_bytes_per_second = 0.0;
+  double transmit_bytes_per_second = 0.0;
+};
+
+std::optional<NetworkRates> calculate_network_rates(
+    const NetworkCounter& previous,
+    const NetworkCounter& current) noexcept;
+
+}  // namespace plainroot::system_monitor
+
+#endif

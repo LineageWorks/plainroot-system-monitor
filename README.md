@@ -1,0 +1,29 @@
+# Plainroot System Monitor
+
+Plainroot System Monitor is a read-only, Lua-authored desktop consumer for
+PlainrootDE. It combines host-owned sampling and bounded history with
+`plainroot-system-info`, `plainroot-state`, `plainroot-toolkit-lua`, and the
+reusable Toolkit graph view.
+
+The application displays aggregate CPU usage, used/total/available memory,
+and receive/transmit rates for a selectable network interface. Overview, CPU,
+Memory, and Network destinations use the Toolkit's adaptive navigation host.
+Interactive time-series graphs support pointer and keyboard inspection with
+localized summaries.
+
+Sampling runs once per second on a worker; immutable results are delivered to
+the Toolkit owner thread. Native histories retain at most five minutes and 300
+samples per metric. The first release is read-only and needs no elevated
+permissions.
+
+Run from the desktop workspace with:
+
+```sh
+just run-system-monitor
+```
+
+The application uses the active PlainrootDE theme when the settings service is
+available. Each destination has a Lua UI document in `data/*.ui.lua`; named
+slots place native graph widgets and the interface selector into those
+documents. Graph declarations are separate `*.graph.lua` files. Lua contains
+presentation only and does not access procfs or retain native handles.
