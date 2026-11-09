@@ -1008,11 +1008,16 @@ void MonitorApp::update_summaries(const UpdateTask &update) {
     std::string summary = localized("System monitor network summary",
                                     "%1 · waiting for the next sample");
     network_summary =
-        replace_first(std::move(summary), "%1", update.interface_name);
+        replace_first(std::move(summary), "%1",
+                      plainroot::system_monitor::interface_name_for_display(
+                          update.interface_name));
   } else {
     std::string summary = localized("System monitor network summary",
                                     "%1 · receive %2 · send %3");
-    summary = replace_first(std::move(summary), "%1", update.interface_name);
+    summary =
+        replace_first(std::move(summary), "%1",
+                      plainroot::system_monitor::interface_name_for_display(
+                          update.interface_name));
     summary =
         replace_first(std::move(summary), "%2",
                       format_rate(update.rates->receive_bytes_per_second));
@@ -1045,8 +1050,11 @@ void MonitorApp::rebuild_interface_options() {
     const auto &item = interfaces[index];
     if (index + 1 > static_cast<std::size_t>(INT32_MAX))
       break;
+    const auto display_name =
+        plainroot::system_monitor::interface_name_for_display(item.name);
     auto *option = plainroot_ui_list_box_option_create_v1(
-        context, item.name.data(), static_cast<uint32_t>(item.name.size()),
+        context, display_name.data(),
+        static_cast<uint32_t>(display_name.size()),
         static_cast<int32_t>(index + 1), 0.0F);
     if (option != nullptr && add_child(interface_dropdown, option))
       interface_options.push_back(option);

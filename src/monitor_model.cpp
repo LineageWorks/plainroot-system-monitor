@@ -69,6 +69,72 @@ std::optional<NetworkRates> calculate_network_rates(
   return rates;
 }
 
+std::string interface_name_for_display(std::string_view name) {
+  std::string result;
+  result.reserve(name.size());
+
+  const auto escape_byte = [&result](unsigned char byte) {
+    constexpr char digits[] = "0123456789abcdef";
+    result += "\\x";
+    result += digits[byte >> 4];
+    result += digits[byte & 0x0f];
+  };
+
+  for (std::size_t index = 0; index < name.size();) {
+    const auto first = static_cast<unsigned char>(name[index]);
+    if (first == '\\') {
+      result += "\\\\";
+      ++index;
+      continue;
+    }
+    if (first < 0x20 || first == 0x7f) {
+      escape_byte(first);
+      ++index;
+      continue;
+    }
+    if (first < 0x80) {
+      result += static_cast<char>(first);
+      ++index;
+      continue;
+    }
+
+    std::size_t length = 0;
+    if (first >= 0xc2 && first <= 0xdf)
+      length = 2;
+    else if (first >= 0xe0 && first <= 0xef)
+      length = 3;
+    else if (first >= 0xf0 && first <= 0xf4)
+      length = 4;
+
+    bool valid = length != 0 && length <= name.size() - index;
+    for (std::size_t offset = 1; valid && offset < length; ++offset) {
+      const auto continuation =
+          static_cast<unsigned char>(name[index + offset]);
+      valid = continuation >= 0x80 && continuation <= 0xbf;
+    }
+    if (valid && length == 3) {
+      const auto second = static_cast<unsigned char>(name[index + 1]);
+      valid = !((first == 0xe0 && second < 0xa0) ||
+                (first == 0xed && second >= 0xa0));
+    }
+    if (valid && length == 4) {
+      const auto second = static_cast<unsigned char>(name[index + 1]);
+      valid = !((first == 0xf0 && second < 0x90) ||
+                (first == 0xf4 && second > 0x8f));
+    }
+
+    if (valid) {
+      result.append(name.substr(index, length));
+      index += length;
+    } else {
+      escape_byte(first);
+      ++index;
+    }
+  }
+
+  return result;
+}
+
 NetworkObservation NetworkRateTracker::observe(
     std::span<const NetworkCounter> interfaces,
     std::string_view preferred_interface) {

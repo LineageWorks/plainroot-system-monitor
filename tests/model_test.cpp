@@ -69,6 +69,25 @@ bool test_network_rates() {
   return true;
 }
 
+bool test_interface_name_display() {
+  using plainroot::system_monitor::interface_name_for_display;
+  const std::string native_name =
+      std::string("net-") + "\xd9\x85" + "-\\x41-" + "\xff\n";
+  const std::string expected =
+      std::string("net-") + "\xd9\x85" + "-\\\\x41-\\xff\\x0a";
+  const std::string malformed_utf8 = "\xc0\xaf\xe2\x82";
+  const std::string escaped_malformed_utf8 = "\\xc0\\xaf\\xe2\\x82";
+  return check(interface_name_for_display("enp0s31f6") == "enp0s31f6",
+               "keeps ordinary ASCII interface names readable") &&
+         check(interface_name_for_display(native_name) == expected,
+               "preserves valid UTF-8 and escapes invalid or control bytes") &&
+         check(interface_name_for_display(malformed_utf8) ==
+                   escaped_malformed_utf8,
+               "escapes overlong and truncated UTF-8 sequences") &&
+         check(interface_name_for_display("\\xff") == "\\\\xff",
+               "escapes backslashes so byte escapes stay unambiguous");
+}
+
 bool test_network_selection_and_recreation() {
   using plainroot::system_monitor::NetworkCounter;
   using plainroot::system_monitor::NetworkRateTracker;
@@ -158,6 +177,7 @@ bool test_network_selection_and_recreation() {
 
 int main() {
   return test_bounded_history() && test_network_rates() &&
+                 test_interface_name_display() &&
                  test_network_selection_and_recreation()
              ? EXIT_SUCCESS
              : EXIT_FAILURE;

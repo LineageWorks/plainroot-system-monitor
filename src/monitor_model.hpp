@@ -58,6 +58,8 @@ std::optional<NetworkRates> calculate_network_rates(
     const NetworkCounter& previous,
     const NetworkCounter& current) noexcept;
 
+std::string interface_name_for_display(std::string_view name);
+
 struct NetworkObservation {
   std::optional<NetworkCounter> selected;
   std::optional<NetworkRates> rates;

@@ -11,6 +11,9 @@ Memory, and Network destinations use the Toolkit's adaptive navigation host.
 Interactive time-series graphs support pointer and keyboard inspection with
 localized summaries.
 
+Linux interface names remain unchanged for selection and sampling. Invalid
+UTF-8 and control bytes are escaped when names are shown in UI text.
+
 Sampling runs once per second on a worker; immutable results are delivered to
 the Toolkit owner thread. Native histories retain at most five minutes and 300
 samples per metric. The first release is read-only and needs no elevated
