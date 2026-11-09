@@ -816,9 +816,7 @@ void MonitorApp::sample_loop(std::stop_token token) {
                      .c_str());
     return;
   }
-  std::optional<NetworkCounter> previous_network;
-  std::optional<NetworkRates> latest_rates;
-  std::string latest_interface;
+  plainroot::system_monitor::NetworkRateTracker network_tracker;
   bool was_paused = false;
   while (!token.stop_requested()) {
     bool paused = false;
@@ -833,18 +831,14 @@ void MonitorApp::sample_loop(std::stop_token token) {
     }
     if (paused) {
       if (!was_paused) {
-        previous_network.reset();
-        latest_rates.reset();
-        latest_interface.clear();
+        network_tracker.reset();
         sampler = plainroot::system_info::Sampler{};
         was_paused = true;
       }
     } else {
       if (was_paused) {
         sampler = plainroot::system_info::Sampler{};
-        previous_network.reset();
-        latest_rates.reset();
-        latest_interface.clear();
+        network_tracker.reset();
         was_paused = false;
       }
       std::string sample_error;
@@ -867,38 +861,19 @@ void MonitorApp::sample_loop(std::stop_token token) {
             if (item.name != "lo")
               update->interfaces.push_back(item);
           }
-          const NetworkInterface *selected = nullptr;
-          if (!requested_interface.empty()) {
-            const auto found =
-                std::find_if(update->interfaces.begin(),
-                             update->interfaces.end(), [&](const auto &item) {
-                               return item.name == requested_interface;
-                             });
-            if (found != update->interfaces.end())
-              selected = &*found;
+          std::vector<NetworkCounter> candidates;
+          candidates.reserve(update->interfaces.size());
+          for (const auto &item : update->interfaces) {
+            candidates.push_back({item.interface_index, item.name,
+                                  item.receive_bytes, item.transmit_bytes,
+                                  network->timestamp_monotonic_ns});
           }
-          if (selected == nullptr && !update->interfaces.empty())
-            selected = &update->interfaces.front();
-          if (selected != nullptr) {
-            update->interface_name = selected->name;
-            NetworkCounter current{selected->interface_index, selected->name,
-                                   selected->receive_bytes,
-                                   selected->transmit_bytes,
-                                   network->timestamp_monotonic_ns};
-            if (previous_network.has_value() &&
-                latest_interface == selected->name)
-              latest_rates = plainroot::system_monitor::calculate_network_rates(
-                  *previous_network, current);
-            else
-              latest_rates.reset();
-            previous_network = std::move(current);
-            latest_interface = selected->name;
-          } else {
-            previous_network.reset();
-            latest_rates.reset();
-            latest_interface.clear();
+          const auto observation =
+              network_tracker.observe(candidates, requested_interface);
+          if (observation.selected.has_value()) {
+            update->interface_name = observation.selected->interface_name;
+            update->rates = observation.rates;
           }
-          update->rates = latest_rates;
         }
         const auto result = plainroot_toolkit_application_post_v1(
             application, apply_app_update, update, destroy_update);

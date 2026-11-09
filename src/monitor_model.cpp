@@ -1,5 +1,6 @@
 #include "monitor_model.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <limits>
 
@@ -66,6 +67,34 @@ std::optional<NetworkRates> calculate_network_rates(
       !std::isfinite(rates.transmit_bytes_per_second))
     return std::nullopt;
   return rates;
+}
+
+NetworkObservation NetworkRateTracker::observe(
+    std::span<const NetworkCounter> interfaces,
+    std::string_view preferred_interface) {
+  const NetworkCounter* selected = nullptr;
+  if (!preferred_interface.empty()) {
+    const auto preferred = std::find_if(
+        interfaces.begin(), interfaces.end(), [&](const auto& candidate) {
+          return candidate.interface_name == preferred_interface;
+        });
+    if (preferred != interfaces.end())
+      selected = &*preferred;
+  }
+  if (selected == nullptr && !interfaces.empty())
+    selected = &interfaces.front();
+
+  if (selected == nullptr) {
+    previous_.reset();
+    return {};
+  }
+
+  NetworkObservation observation;
+  observation.selected = *selected;
+  if (previous_.has_value())
+    observation.rates = calculate_network_rates(*previous_, *selected);
+  previous_ = *selected;
+  return observation;
 }
 
 }  // namespace plainroot::system_monitor

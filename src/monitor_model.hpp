@@ -5,7 +5,9 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace plainroot::system_monitor {
@@ -55,6 +57,21 @@ struct NetworkRates {
 std::optional<NetworkRates> calculate_network_rates(
     const NetworkCounter& previous,
     const NetworkCounter& current) noexcept;
+
+struct NetworkObservation {
+  std::optional<NetworkCounter> selected;
+  std::optional<NetworkRates> rates;
+};
+
+class NetworkRateTracker final {
+ public:
+  NetworkObservation observe(std::span<const NetworkCounter> interfaces,
+                             std::string_view preferred_interface);
+  void reset() noexcept { previous_.reset(); }
+
+ private:
+  std::optional<NetworkCounter> previous_;
+};
 
 }  // namespace plainroot::system_monitor
 

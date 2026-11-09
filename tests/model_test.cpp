@@ -69,9 +69,96 @@ bool test_network_rates() {
   return true;
 }
 
+bool test_network_selection_and_recreation() {
+  using plainroot::system_monitor::NetworkCounter;
+  using plainroot::system_monitor::NetworkRateTracker;
+
+  NetworkRateTracker tracker;
+  const NetworkCounter initial[] = {
+      {3, "eth0", 1000, 2000, 1'000'000'000ULL},
+      {7, "wlan0", 5000, 6000, 1'000'000'000ULL},
+  };
+  auto observation = tracker.observe(initial, "");
+  if (!check(observation.selected.has_value() &&
+                 observation.selected->interface_name == "eth0",
+             "automatic selection uses the first available interface") ||
+      !check(!observation.rates.has_value(),
+             "the first selected sample has no rate"))
+    return false;
+
+  const NetworkCounter next[] = {
+      {3, "eth0", 1500, 2750, 2'000'000'000ULL},
+      {7, "wlan0", 7000, 8000, 2'000'000'000ULL},
+  };
+  observation = tracker.observe(next, "");
+  if (!check(observation.rates.has_value() &&
+                 observation.rates->receive_bytes_per_second == 500.0 &&
+                 observation.rates->transmit_bytes_per_second == 750.0,
+             "automatic selection calculates rates for the same interface"))
+    return false;
+
+  observation = tracker.observe(next, "wlan0");
+  if (!check(observation.selected.has_value() &&
+                 observation.selected->interface_name == "wlan0",
+             "an explicit selection takes precedence over automatic order") ||
+      !check(!observation.rates.has_value(),
+             "switching interface suppresses a cross-interface rate"))
+    return false;
+
+  const NetworkCounter after_removal[] = {
+      {3, "eth0", 2000, 3000, 3'000'000'000ULL},
+  };
+  observation = tracker.observe(after_removal, "wlan0");
+  if (!check(observation.selected.has_value() &&
+                 observation.selected->interface_name == "eth0",
+             "a removed selection falls back to an available interface") ||
+      !check(!observation.rates.has_value(),
+             "a hotplug fallback does not mix interface counters"))
+    return false;
+
+  observation = tracker.observe({}, "");
+  if (!check(!observation.selected.has_value() && !observation.rates.has_value(),
+             "an empty interface snapshot clears selection history"))
+    return false;
+
+  NetworkRateTracker same_name_recreation;
+  const NetworkCounter old_identity[] = {
+      {7, "wlan0", 50'000, 60'000, 3'000'000'000ULL},
+  };
+  (void)same_name_recreation.observe(old_identity, "wlan0");
+  const NetworkCounter recreated[] = {
+      {12, "wlan0", 100, 200, 4'000'000'000ULL},
+  };
+  observation = same_name_recreation.observe(recreated, "wlan0");
+  if (!check(observation.selected.has_value() &&
+                 observation.selected->interface_index == 12,
+             "same-name interface recreation adopts its new kernel index") ||
+      !check(!observation.rates.has_value(),
+             "same-name recreation cannot create a counter-reset spike"))
+    return false;
+
+  observation = tracker.observe(recreated, "wlan0");
+  if (!check(observation.selected.has_value() &&
+                 observation.selected->interface_index == 12,
+             "a re-created interface can be selected by its name") ||
+      !check(!observation.rates.has_value(),
+             "re-created interfaces start with a fresh rate baseline"))
+    return false;
+  const NetworkCounter recreated_next[] = {
+      {12, "wlan0", 300, 500, 5'000'000'000ULL},
+  };
+  observation = tracker.observe(recreated_next, "wlan0");
+  return check(observation.rates.has_value() &&
+                   observation.rates->receive_bytes_per_second == 200.0 &&
+                   observation.rates->transmit_bytes_per_second == 300.0,
+               "rates resume after the re-created interface warms up");
+}
+
 }  // namespace
 
 int main() {
-  return test_bounded_history() && test_network_rates() ? EXIT_SUCCESS
-                                                        : EXIT_FAILURE;
+  return test_bounded_history() && test_network_rates() &&
+                 test_network_selection_and_recreation()
+             ? EXIT_SUCCESS
+             : EXIT_FAILURE;
 }
