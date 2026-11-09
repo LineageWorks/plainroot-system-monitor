@@ -1,0 +1,6 @@
+option(
+  'enable_live_tests',
+  type: 'boolean',
+  value: false,
+  description: 'Register tests that require a live Wayland session',
+)

@@ -76,3 +76,19 @@ manifest_tests = executable(
   ],
 )
 test('system monitor manifest paths stay in the app bundle', manifest_tests)
+
+view_reload_tests = executable(
+  'plainroot-system-monitor-view-reload-tests',
+  'tests/view_reload_test.cpp',
+  'src/monitor_model.cpp',
+  include_directories: include_directories('src'),
+  dependencies: [toolkit_dep, toolkit_lua_dep, graph_view_dep, graph_lua_dep,
+                 state_dep, ui_dep, render_dep],
+  cpp_args: [
+    '-DPLAINROOT_SYSTEM_MONITOR_TEST_DATA_DIR="' + source_data_dir + '"',
+  ],
+)
+if get_option('enable_live_tests')
+  test('system monitor host state survives Lua view reload', view_reload_tests,
+       is_parallel: false)
+endif
