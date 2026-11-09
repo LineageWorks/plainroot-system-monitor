@@ -13,6 +13,9 @@ localized summaries.
 
 Linux interface names remain unchanged for selection and sampling. Invalid
 UTF-8 and control bytes are escaped when names are shown in UI text.
+Automatic selection prefers the interface with the most existing RX/TX traffic
+and keeps it selected while that interface remains available. Choosing an
+interface manually overrides that automatic choice.
 
 Sampling runs once per second on a worker; immutable results are delivered to
 the Toolkit owner thread. Native histories retain at most five minutes and 300

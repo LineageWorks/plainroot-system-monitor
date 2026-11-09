@@ -94,34 +94,45 @@ bool test_network_selection_and_recreation() {
 
   NetworkRateTracker tracker;
   const NetworkCounter initial[] = {
+      {1, "sit0", 0, 0, 1'000'000'000ULL},
       {3, "eth0", 1000, 2000, 1'000'000'000ULL},
       {7, "wlan0", 5000, 6000, 1'000'000'000ULL},
   };
   auto observation = tracker.observe(initial, "");
   if (!check(observation.selected.has_value() &&
-                 observation.selected->interface_name == "eth0",
-             "automatic selection uses the first available interface") ||
+                 observation.selected->interface_name == "wlan0",
+             "automatic selection prefers the interface with existing traffic") ||
       !check(!observation.rates.has_value(),
              "the first selected sample has no rate"))
     return false;
 
   const NetworkCounter next[] = {
-      {3, "eth0", 1500, 2750, 2'000'000'000ULL},
+      {1, "sit0", 0, 0, 2'000'000'000ULL},
+      {3, "eth0", 15'000, 20'000, 2'000'000'000ULL},
       {7, "wlan0", 7000, 8000, 2'000'000'000ULL},
   };
   observation = tracker.observe(next, "");
   if (!check(observation.rates.has_value() &&
-                 observation.rates->receive_bytes_per_second == 500.0 &&
-                 observation.rates->transmit_bytes_per_second == 750.0,
-             "automatic selection calculates rates for the same interface"))
+                 observation.selected->interface_name == "wlan0" &&
+                 observation.rates->receive_bytes_per_second == 2000.0 &&
+                 observation.rates->transmit_bytes_per_second == 2000.0,
+             "automatic selection keeps its live interface while available"))
+    return false;
+
+  observation = tracker.observe(next, "eth0");
+  if (!check(observation.selected.has_value() &&
+                 observation.selected->interface_name == "eth0",
+             "an explicit selection takes precedence over automatic choice") ||
+      !check(!observation.rates.has_value(),
+             "switching interface suppresses a cross-interface rate"))
     return false;
 
   observation = tracker.observe(next, "wlan0");
   if (!check(observation.selected.has_value() &&
                  observation.selected->interface_name == "wlan0",
-             "an explicit selection takes precedence over automatic order") ||
+             "an explicit selection can switch the tracked interface") ||
       !check(!observation.rates.has_value(),
-             "switching interface suppresses a cross-interface rate"))
+             "an explicit switch starts a fresh rate baseline"))
     return false;
 
   const NetworkCounter after_removal[] = {
@@ -138,6 +149,28 @@ bool test_network_selection_and_recreation() {
   observation = tracker.observe({}, "");
   if (!check(!observation.selected.has_value() && !observation.rates.has_value(),
              "an empty interface snapshot clears selection history"))
+    return false;
+
+  NetworkRateTracker waiting_for_traffic;
+  const NetworkCounter inactive[] = {
+      {1, "sit0", 0, 0, 1'000'000'000ULL},
+      {7, "wlan0", 0, 0, 1'000'000'000ULL},
+  };
+  observation = waiting_for_traffic.observe(inactive, "");
+  if (!check(observation.selected.has_value() &&
+                 observation.selected->interface_name == "sit0",
+             "automatic selection stays deterministic before counters move"))
+    return false;
+  const NetworkCounter traffic_started[] = {
+      {1, "sit0", 0, 0, 2'000'000'000ULL},
+      {7, "wlan0", 10, 20, 2'000'000'000ULL},
+  };
+  observation = waiting_for_traffic.observe(traffic_started, "");
+  if (!check(observation.selected.has_value() &&
+                 observation.selected->interface_name == "wlan0",
+             "automatic selection follows traffic when its idle choice stays at zero") ||
+      !check(!observation.rates.has_value(),
+             "automatic selection does not carry rates between interfaces"))
     return false;
 
   NetworkRateTracker same_name_recreation;

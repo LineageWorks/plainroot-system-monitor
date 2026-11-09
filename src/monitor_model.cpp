@@ -6,6 +6,41 @@
 
 namespace plainroot::system_monitor {
 
+namespace {
+
+uint64_t cumulative_traffic(const NetworkCounter &counter) noexcept {
+  if (counter.receive_bytes >
+      std::numeric_limits<uint64_t>::max() - counter.transmit_bytes)
+    return std::numeric_limits<uint64_t>::max();
+  return counter.receive_bytes + counter.transmit_bytes;
+}
+
+const NetworkCounter *select_automatic_interface(
+    std::span<const NetworkCounter> interfaces,
+    const std::optional<NetworkCounter> &previous) noexcept {
+  if (interfaces.empty()) return nullptr;
+
+  const auto best = std::max_element(
+      interfaces.begin(), interfaces.end(), [](const auto &left,
+                                               const auto &right) {
+        return cumulative_traffic(left) < cumulative_traffic(right);
+      });
+  if (previous.has_value()) {
+    const auto current = std::find_if(
+        interfaces.begin(), interfaces.end(), [&](const auto &candidate) {
+          return candidate.interface_index == previous->interface_index &&
+                 candidate.interface_name == previous->interface_name;
+        });
+    if (current != interfaces.end() &&
+        (cumulative_traffic(*current) != 0 ||
+         cumulative_traffic(*best) == 0))
+      return &*current;
+  }
+  return &*best;
+}
+
+}  // namespace
+
 bool History::append(uint64_t timestamp_ns, double value) noexcept {
   if (timestamp_ns == 0 || !std::isfinite(value)) return false;
   if (size_ != 0) {
@@ -147,8 +182,8 @@ NetworkObservation NetworkRateTracker::observe(
     if (preferred != interfaces.end())
       selected = &*preferred;
   }
-  if (selected == nullptr && !interfaces.empty())
-    selected = &interfaces.front();
+  if (selected == nullptr)
+    selected = select_automatic_interface(interfaces, previous_);
 
   if (selected == nullptr) {
     previous_.reset();
