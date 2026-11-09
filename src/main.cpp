@@ -544,6 +544,8 @@ void interface_selection_changed(void *user_data, plainroot_ui_widget *widget) {
     app->set_string("sampling_status",
                     localized("System monitor status",
                               "Unable to change the selected interface."));
+  } else {
+    app->worker_wake.notify_all();
   }
 }
 
