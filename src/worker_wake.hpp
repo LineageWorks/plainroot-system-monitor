@@ -19,7 +19,10 @@ class WorkerWake final {
   }
 
   void signal() noexcept {
-    generation_.fetch_add(1, std::memory_order_release);
+    {
+      std::lock_guard lock(mutex_);
+      generation_.fetch_add(1, std::memory_order_release);
+    }
     condition_.notify_all();
   }
 
