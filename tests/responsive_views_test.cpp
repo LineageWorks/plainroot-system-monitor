@@ -1,4 +1,5 @@
 #include <plainroot/graph_lua/graph_lua.h>
+#include <plainroot/render/render.h>
 #include <plainroot/render/text.h>
 #include <plainroot/toolkit_graph/graph_view.h>
 #include <plainroot/toolkit_lua/toolkit_lua.h>
@@ -155,6 +156,12 @@ struct WidgetDeleter {
 struct TextContextDeleter {
   void operator()(plainroot_render_text_context *context) const {
     plainroot_render_text_context_destroy(context);
+  }
+};
+
+struct CommandListDeleter {
+  void operator()(plainroot_render_command_list_v2 *commands) const {
+    plainroot_render_command_list_v2_destroy(commands);
   }
 };
 
@@ -589,6 +596,82 @@ bool inspect_horizontal_bounds(const plainroot_ui_widget *widget,
   return true;
 }
 
+bool inspect_horizontal_text_clipping(plainroot_ui_context *context,
+                                      float viewport_width,
+                                      std::string_view profile,
+                                      float *first_font_size,
+                                      std::string *error) {
+  if (context == nullptr || error == nullptr) return false;
+  std::unique_ptr<plainroot_render_command_list_v2, CommandListDeleter>
+      commands(plainroot_render_command_list_v2_create());
+  if (commands == nullptr ||
+      plainroot_ui_context_emit_v1(context, commands.get()) !=
+          PLAINROOT_UI_RESULT_OK) {
+    *error = "emits UI commands for text bounds";
+    return false;
+  }
+
+  size_t text_layout_count = 0;
+  for (size_t index = 0;
+       index < plainroot_render_command_list_v2_count(commands.get());
+       ++index) {
+    plainroot_render_command_v2 command{};
+    command.struct_size = sizeof(command);
+    if (plainroot_render_command_list_v2_get(commands.get(), index, &command) !=
+        1 || command.base.type != PLAINROOT_RENDER_COMMAND_TEXT_LAYOUT)
+      continue;
+    if (command.layout == nullptr) {
+      *error = std::string(profile) + " emits a text command without a layout";
+      return false;
+    }
+    plainroot_render_text_metrics_v1 metrics{};
+    metrics.struct_size = sizeof(metrics);
+    if (plainroot_render_text_layout_metrics_v1(command.layout, &metrics) == 0 ||
+        !std::isfinite(metrics.font_size) || metrics.font_size <= 0.0F ||
+        !std::isfinite(metrics.ink_x) || !std::isfinite(metrics.ink_width) ||
+        metrics.ink_width < 0.0F) {
+      *error = std::string(profile) + " emits invalid text ink metrics";
+      return false;
+    }
+    if (text_layout_count == 0 && first_font_size != nullptr)
+      *first_font_size = metrics.font_size;
+    ++text_layout_count;
+    if (metrics.ink_width == 0.0F) continue;
+
+    float clip_left = 0.0F;
+    float clip_right = viewport_width;
+    if (command.base.has_clip != 0) {
+      if (!std::isfinite(command.base.clip_x) ||
+          !std::isfinite(command.base.clip_width) ||
+          command.base.clip_width < 0.0F) {
+        *error = std::string(profile) + " emits invalid text clipping bounds";
+        return false;
+      }
+      clip_left = std::max(clip_left, command.base.clip_x);
+      clip_right = std::min(clip_right,
+                            command.base.clip_x + command.base.clip_width);
+    }
+    const float ink_left = command.base.x + metrics.ink_x;
+    const float ink_right = ink_left + metrics.ink_width;
+    if (!std::isfinite(ink_left) || !std::isfinite(ink_right) ||
+        clip_left > clip_right || ink_left < clip_left - 1.0F ||
+        ink_right > clip_right + 1.0F) {
+      char message[224]{};
+      std::snprintf(message, sizeof(message),
+                    "%.*s text ink %.1f..%.1f exceeds horizontal clip %.1f..%.1f",
+                    static_cast<int>(profile.size()), profile.data(), ink_left,
+                    ink_right, clip_left, clip_right);
+      *error = message;
+      return false;
+    }
+  }
+  if (text_layout_count == 0) {
+    *error = std::string(profile) + " emits no text layouts";
+    return false;
+  }
+  return true;
+}
+
 bool test_layout_profiles() {
   const std::filesystem::path data_directory =
       PLAINROOT_SYSTEM_MONITOR_TEST_DATA_DIR;
@@ -634,7 +717,9 @@ bool test_layout_profiles() {
 
   for (const auto &page : kPages) {
     for (const auto direction : directions) {
-      for (const auto font_size : font_sizes) {
+      std::array<float, font_sizes.size()> network_heading_font_sizes{};
+      for (size_t font_index = 0; font_index < font_sizes.size(); ++font_index) {
+        const auto font_size = font_sizes[font_index];
         plainroot_ui_theme_v1 theme{};
         theme.struct_size = sizeof(theme);
         if (plainroot_ui_theme_default_v1(PLAINROOT_UI_THEME_LIGHT, &theme) !=
@@ -720,7 +805,14 @@ bool test_layout_profiles() {
                   PLAINROOT_UI_RESULT_OK ||
               !inspect_horizontal_bounds(accessibility_root, viewport.width,
                                          profile, 0, &visited, &error) ||
-              visited < 8) {
+              visited < 8 ||
+              !inspect_horizontal_text_clipping(
+                  context.get(), viewport.width, profile,
+                  std::string_view(page.id) == "network" &&
+                          std::string_view(viewport.name) == "phone"
+                      ? &network_heading_font_sizes[font_index]
+                      : nullptr,
+                  &error)) {
             return require(false,
                            error.empty()
                                ? std::string(page.id) +
@@ -738,6 +830,15 @@ bool test_layout_profiles() {
             return require(false, error);
         }
       }
+      if (std::string_view(page.id) == "network" &&
+          !require(network_heading_font_sizes[0] <
+                       network_heading_font_sizes[1] &&
+                       network_heading_font_sizes[1] <
+                           network_heading_font_sizes[2],
+                   direction == PLAINROOT_UI_TEXT_RTL
+                       ? "RTL Network text scales with the selected text size"
+                       : "LTR Network text scales with the selected text size"))
+        return false;
     }
   }
   return true;

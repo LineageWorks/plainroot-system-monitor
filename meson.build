@@ -94,7 +94,7 @@ responsive_view_tests = executable(
     '-DPLAINROOT_SYSTEM_MONITOR_TEST_DATA_DIR="' + source_data_dir + '"',
   ],
 )
-test('system monitor Lua layouts and network selector interaction',
+test('system monitor responsive layout, text scale, and selector interaction',
      responsive_view_tests)
 
 view_reload_tests = executable(
