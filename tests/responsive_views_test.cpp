@@ -886,7 +886,8 @@ bool test_layout_profiles() {
           }
           if (std::string_view(page.id) == "network" &&
               std::string_view(viewport.name) == "phone" &&
-              font_size == font_sizes.front() &&
+              (font_size == font_sizes.front() ||
+               font_size == font_sizes.back()) &&
               !test_network_selector_interaction(
                   context.get(), &selector_state, viewport.width,
                   viewport.height,
