@@ -88,12 +88,13 @@ responsive_view_tests = executable(
   'plainroot-system-monitor-responsive-view-tests',
   'tests/responsive_views_test.cpp',
   include_directories: include_directories('src'),
-  dependencies: [toolkit_lua_dep, ui_dep],
+  dependencies: [toolkit_lua_dep, graph_lua_dep, graph_view_dep, render_dep,
+                 ui_dep],
   cpp_args: [
     '-DPLAINROOT_SYSTEM_MONITOR_TEST_DATA_DIR="' + source_data_dir + '"',
   ],
 )
-test('system monitor Lua layouts adapt to width and text scale',
+test('system monitor Lua and graph layouts adapt to width and text scale',
      responsive_view_tests)
 
 view_reload_tests = executable(

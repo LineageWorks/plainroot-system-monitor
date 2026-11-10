@@ -1,3 +1,6 @@
+#include <plainroot/graph_lua/graph_lua.h>
+#include <plainroot/render/text.h>
+#include <plainroot/toolkit_graph/graph_view.h>
 #include <plainroot/toolkit_lua/toolkit_lua.h>
 #include <plainroot/ui/widgets.h>
 
@@ -23,6 +26,9 @@ namespace {
 
 struct SlotSpec {
   const char *id;
+  const char *graph_file;
+  const char *title;
+  const char *accessible_description;
   float minimum_width;
   float minimum_height;
 };
@@ -36,16 +42,24 @@ struct PageSpec {
 
 constexpr std::array<PageSpec, 4> kPages{{
     {"overview", "monitor.ui.lua",
-     {{{"overview_cpu_graph", 280.0F, 220.0F},
-       {"overview_memory_graph", 280.0F, 220.0F}}},
+     {{{"overview_cpu_graph", "cpu.graph.lua", "CPU usage",
+        "CPU utilization history", 280.0F, 236.0F},
+       {"overview_memory_graph", "memory.graph.lua", "Memory usage",
+        "Memory utilization history", 280.0F, 236.0F}}},
      2},
-    {"cpu", "cpu.ui.lua", {{{"cpu_graph", 280.0F, 220.0F}, {nullptr, 0, 0}}},
-     1},
+    {"cpu", "cpu.ui.lua",
+     {{{"cpu_graph", "cpu.graph.lua", "CPU usage",
+        "CPU utilization history", 280.0F, 236.0F},
+       {nullptr, nullptr, nullptr, nullptr, 0, 0}}}, 1},
     {"memory", "memory.ui.lua",
-     {{{"memory_graph", 280.0F, 220.0F}, {nullptr, 0, 0}}}, 1},
+     {{{"memory_graph", "memory.graph.lua", "Memory usage",
+        "Memory utilization history", 280.0F, 236.0F},
+       {nullptr, nullptr, nullptr, nullptr, 0, 0}}}, 1},
     {"network", "network.ui.lua",
-     {{{"network_interface_selector", 180.0F, 48.0F},
-       {"network_graph", 280.0F, 220.0F}}},
+     {{{"network_interface_selector", nullptr, nullptr, nullptr, 0.0F,
+        0.0F},
+       {"network_graph", "network.graph.lua", "Network rates",
+        "Receive and transmit rate history", 280.0F, 236.0F}}},
      2},
 }};
 
@@ -138,6 +152,80 @@ struct WidgetDeleter {
   }
 };
 
+struct TextContextDeleter {
+  void operator()(plainroot_render_text_context *context) const {
+    plainroot_render_text_context_destroy(context);
+  }
+};
+
+struct NativeGraphResources {
+  ~NativeGraphResources() {
+    for (auto *view : views)
+      plainroot_toolkit_graph_view_destroy_v1(view);
+    for (auto *document : documents)
+      (void)plainroot_graph_lua_document_destroy_v1(document);
+  }
+
+  std::vector<plainroot_toolkit_graph_view *> views;
+  std::vector<plainroot_graph_lua_document *> documents;
+};
+
+bool populate_graph_document(plainroot_graph_lua_document *document,
+                            std::string *error) {
+  plainroot_graph_lua_axis_v1 x_axis{};
+  x_axis.struct_size = sizeof(x_axis);
+  plainroot_graph_lua_axis_v1 y_axis{};
+  y_axis.struct_size = sizeof(y_axis);
+  if (plainroot_graph_lua_document_axis_v1(
+          document, PLAINROOT_TOOLKIT_GRAPH_VIEW_AXIS_X, &x_axis) !=
+          PLAINROOT_GRAPH_LUA_RESULT_OK ||
+      plainroot_graph_lua_document_axis_v1(
+          document, PLAINROOT_TOOLKIT_GRAPH_VIEW_AXIS_Y, &y_axis) !=
+          PLAINROOT_GRAPH_LUA_RESULT_OK) {
+    *error = "unable to read graph axes";
+    return false;
+  }
+
+  constexpr std::array<double, 3> fractions{0.2, 0.5, 0.8};
+  for (size_t layer_index = 0;
+       layer_index < plainroot_graph_lua_document_layer_count_v1(document);
+       ++layer_index) {
+    plainroot_graph_lua_layer_v1 layer{};
+    layer.struct_size = sizeof(layer);
+    if (plainroot_graph_lua_document_layer_v1(
+            document, layer_index, &layer) != PLAINROOT_GRAPH_LUA_RESULT_OK ||
+        layer.data_source_utf8 == nullptr || layer.data_source_length == 0) {
+      *error = "unable to read graph layer";
+      return false;
+    }
+    std::array<plainroot_graph_lua_sample_v1, fractions.size()> samples{};
+    for (size_t sample_index = 0; sample_index < samples.size();
+         ++sample_index) {
+      samples[sample_index] = {
+          x_axis.domain_min +
+              (x_axis.domain_max - x_axis.domain_min) *
+                  (static_cast<double>(sample_index) /
+                   static_cast<double>(samples.size() - 1)),
+          y_axis.domain_min +
+              (y_axis.domain_max - y_axis.domain_min) *
+                  (fractions[sample_index] + 0.02 * layer_index),
+          static_cast<uint64_t>(layer_index * samples.size() + sample_index +
+                                1),
+          1};
+    }
+    std::array<char, 512> error_buffer{};
+    if (plainroot_graph_lua_document_set_source_samples_v1(
+            document, layer.data_source_utf8, samples.data(), samples.size(),
+            error_buffer.data(), error_buffer.size()) !=
+        PLAINROOT_GRAPH_LUA_RESULT_OK) {
+      *error = std::string("unable to seed graph layer: ") +
+               error_buffer.data();
+      return false;
+    }
+  }
+  return true;
+}
+
 void ignore_route(void *, const char *, uint32_t) {}
 
 std::string path_for(const PageSpec &page,
@@ -148,9 +236,113 @@ std::string path_for(const PageSpec &page,
   return (data_directory / page.file).string();
 }
 
-bool attach_slot_placeholders(plainroot_ui_context *context,
-                              plainroot_toolkit_lua_view *view,
-                              const PageSpec &page, std::string *error) {
+bool attach_graph_slot(plainroot_ui_context *context,
+                       plainroot_ui_widget *slot, const SlotSpec &spec,
+                       const std::filesystem::path &data_directory,
+                       uint32_t direction, const char *language,
+                       plainroot_render_text_context *text_context,
+                       NativeGraphResources *resources, std::string *error) {
+  std::array<char, 512> error_buffer{};
+  plainroot_graph_lua_document *document = nullptr;
+  const auto graph_path = (data_directory / spec.graph_file).string();
+  if (plainroot_graph_lua_document_create_v1(
+          graph_path.c_str(), nullptr, &document, error_buffer.data(),
+          error_buffer.size()) != PLAINROOT_GRAPH_LUA_RESULT_OK ||
+      document == nullptr) {
+    *error = std::string("unable to load graph '") + spec.graph_file + "': " +
+             error_buffer.data();
+    return false;
+  }
+  resources->documents.push_back(document);
+  if (!populate_graph_document(document, error))
+    return false;
+
+  plainroot_toolkit_graph_view_options_v1 graph_options{};
+  graph_options.struct_size = sizeof(graph_options);
+  graph_options.document = document;
+  graph_options.text_context = text_context;
+  graph_options.accessible_name_utf8 = spec.title;
+  graph_options.accessible_name_length =
+      std::char_traits<char>::length(spec.title);
+  graph_options.accessible_description_utf8 = spec.accessible_description;
+  graph_options.accessible_description_length =
+      std::char_traits<char>::length(spec.accessible_description);
+  graph_options.language_utf8 = language;
+  graph_options.text_direction = direction;
+  graph_options.minimum_width = spec.minimum_width;
+  graph_options.minimum_height = spec.minimum_height;
+  plainroot_toolkit_graph_view *graph = nullptr;
+  if (plainroot_toolkit_graph_view_create_v1(
+          context, &graph_options, &graph, error_buffer.data(),
+          error_buffer.size()) != PLAINROOT_TOOLKIT_GRAPH_VIEW_RESULT_OK ||
+      graph == nullptr) {
+    *error = std::string("unable to create graph '") + spec.id + "': " +
+             error_buffer.data();
+    return false;
+  }
+  resources->views.push_back(graph);
+
+  auto *card = plainroot_ui_card_create_v1(
+      context, PLAINROOT_UI_CARD_FILLED, 1.0F);
+  auto *card_content = plainroot_ui_box_create_v1(
+      context, PLAINROOT_UI_AXIS_VERTICAL, 12.0F, 1.0F);
+  auto *title = plainroot_ui_label_create_v1(
+      context, spec.title,
+      static_cast<uint32_t>(std::char_traits<char>::length(spec.title)),
+      PLAINROOT_UI_COLOR_ON_SURFACE_V3, 0.0F);
+  if (title != nullptr)
+    (void)plainroot_ui_label_set_typography_v1(
+        title, PLAINROOT_UI_LABEL_TITLE_MEDIUM);
+  auto *graph_widget = plainroot_toolkit_graph_view_get_widget_v1(graph);
+  if (card == nullptr || card_content == nullptr || title == nullptr ||
+      graph_widget == nullptr ||
+      plainroot_ui_widget_add_child_v1(slot, card) !=
+          PLAINROOT_UI_RESULT_OK ||
+      plainroot_ui_widget_add_child_v1(card, card_content) !=
+          PLAINROOT_UI_RESULT_OK ||
+      plainroot_ui_widget_add_child_v1(card_content, title) !=
+          PLAINROOT_UI_RESULT_OK ||
+      plainroot_ui_widget_add_child_v1(card_content, graph_widget) !=
+          PLAINROOT_UI_RESULT_OK) {
+    *error = std::string("unable to compose graph card for '") + spec.id +
+             "'";
+    return false;
+  }
+  return true;
+}
+
+bool attach_network_selector(plainroot_ui_context *context,
+                             plainroot_ui_widget *slot) {
+  constexpr char placeholder[] = "Automatic";
+  constexpr char accessible_name[] = "Network interface";
+  auto *dropdown = plainroot_ui_dropdown_create_v1(
+      context, placeholder, sizeof(placeholder) - 1, 1.0F, nullptr, nullptr);
+  if (dropdown == nullptr ||
+      plainroot_ui_widget_set_accessible_name_v1(
+          dropdown, accessible_name, sizeof(accessible_name) - 1) !=
+          PLAINROOT_UI_RESULT_OK ||
+      plainroot_ui_widget_add_child_v1(slot, dropdown) !=
+          PLAINROOT_UI_RESULT_OK)
+    return false;
+
+  auto *automatic = plainroot_ui_list_box_option_create_v1(
+      context, placeholder, sizeof(placeholder) - 1, 0, 0.0F);
+  if (automatic == nullptr ||
+      plainroot_ui_widget_add_child_v1(dropdown, automatic) !=
+          PLAINROOT_UI_RESULT_OK ||
+      plainroot_ui_dropdown_set_value_v1(dropdown, 0) !=
+          PLAINROOT_UI_RESULT_OK)
+    return false;
+  return true;
+}
+
+bool attach_page_slots(plainroot_ui_context *context,
+                       plainroot_toolkit_lua_view *view,
+                       const PageSpec &page,
+                       const std::filesystem::path &data_directory,
+                       uint32_t direction, const char *language,
+                       plainroot_render_text_context *text_context,
+                       NativeGraphResources *resources, std::string *error) {
   for (size_t index = 0; index < page.slot_count; ++index) {
     const auto &spec = page.slots[index];
     auto *slot = plainroot_toolkit_lua_view_get_slot_v1(
@@ -160,18 +352,14 @@ bool attach_slot_placeholders(plainroot_ui_context *context,
       *error = std::string("missing native slot '") + spec.id + "'";
       return false;
     }
-    auto *placeholder = plainroot_ui_box_create_v1(
-        context, PLAINROOT_UI_AXIS_VERTICAL, 0.0F, 0.0F);
-    if (placeholder == nullptr ||
-        plainroot_ui_widget_set_minimum_size_v1(
-            placeholder, spec.minimum_width, spec.minimum_height) !=
-            PLAINROOT_UI_RESULT_OK ||
-        plainroot_ui_widget_add_child_v1(slot, placeholder) !=
-            PLAINROOT_UI_RESULT_OK) {
-      if (placeholder != nullptr)
-        (void)plainroot_ui_widget_destroy_subtree_v1(placeholder);
-      *error = std::string("unable to attach placeholder for '") + spec.id +
-               "'";
+    const bool attached = spec.graph_file == nullptr
+        ? attach_network_selector(context, slot)
+        : attach_graph_slot(context, slot, spec, data_directory, direction,
+                            language, text_context, resources, error);
+    if (!attached) {
+      if (error->empty())
+        *error = std::string("unable to attach native widget for '") +
+                 spec.id + "'";
       return false;
     }
   }
@@ -226,6 +414,15 @@ bool test_layout_profiles() {
     return false;
   const auto font = load_font();
   if (!require(!font.empty(), "loads a font for the view layouts"))
+    return false;
+  plainroot_render_text_context_options_v1 text_options{};
+  text_options.struct_size = sizeof(text_options);
+  text_options.font_data = font.data();
+  text_options.font_data_size = font.size();
+  std::unique_ptr<plainroot_render_text_context, TextContextDeleter>
+      text_context(plainroot_render_text_context_create_v1(&text_options));
+  if (!require(text_context != nullptr,
+               "creates a graph text context for axis labels"))
     return false;
 
   constexpr std::array<float, 3> font_sizes{16.0F, 20.0F, 24.0F};
@@ -306,8 +503,12 @@ bool test_layout_profiles() {
         }
         std::unique_ptr<plainroot_toolkit_lua_view, ViewDeleter> view(raw_view);
 
+        NativeGraphResources graph_resources;
         std::string error;
-        if (!attach_slot_placeholders(context.get(), view.get(), page, &error))
+        const char *language = direction == PLAINROOT_UI_TEXT_RTL ? "ar" : "en";
+        if (!attach_page_slots(context.get(), view.get(), page,
+                               data_directory, direction, language,
+                               text_context.get(), &graph_resources, &error))
           return require(false, std::string(page.id) + ": " + error);
 
         for (const auto &viewport : viewports) {
