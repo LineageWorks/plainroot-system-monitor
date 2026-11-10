@@ -1,5 +1,6 @@
 #include "monitor_model.hpp"
 #include "application_manifest.hpp"
+#include "worker_wake.hpp"
 
 #include <plainroot/graph_lua/graph_lua.h>
 #include <plainroot/i18n/i18n.h>
@@ -13,18 +14,16 @@
 
 #include <algorithm>
 #include <array>
-#include <atomic>
 #include <chrono>
 #include <cmath>
-#include <condition_variable>
 #include <cstdio>
 #include <filesystem>
 #include <memory>
-#include <mutex>
 #include <new>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <stop_token>
 #include <system_error>
 #include <thread>
 #include <utility>
@@ -315,8 +314,7 @@ struct MonitorApp {
   History memory_history;
   History receive_history;
   History transmit_history;
-  std::mutex worker_mutex;
-  std::condition_variable_any worker_wake;
+  plainroot::system_monitor::WorkerWake worker_wake;
   std::jthread worker;
 
   ~MonitorApp() {
@@ -375,7 +373,7 @@ struct MonitorApp {
     if (!worker.joinable())
       return;
     worker.request_stop();
-    worker_wake.notify_all();
+    worker_wake.signal();
     worker.join();
   }
   void sample_loop(std::stop_token token);
@@ -545,7 +543,7 @@ void interface_selection_changed(void *user_data, plainroot_ui_widget *widget) {
                     localized("System monitor status",
                               "Unable to change the selected interface."));
   } else {
-    app->worker_wake.notify_all();
+    app->worker_wake.signal();
   }
 }
 
@@ -849,7 +847,7 @@ void lua_boolean_changed(void *user_data, const char *binding,
           : localized("System monitor sampling status",
                       "Collecting one sample per second");
   app->set_string("sampling_status", status);
-  app->worker_wake.notify_all();
+  app->worker_wake.signal();
 }
 
 void dropdown_option_destroy(plainroot_ui_widget *option) {
@@ -889,6 +887,7 @@ void MonitorApp::sample_loop(std::stop_token token) {
   plainroot::system_monitor::NetworkRateTracker network_tracker;
   bool was_paused = false;
   while (!token.stop_requested()) {
+    const auto observed_wake = worker_wake.generation();
     bool paused = false;
     std::string requested_interface;
     if (!read_state_values(state_store, paused_key, interface_key, &paused,
@@ -959,8 +958,12 @@ void MonitorApp::sample_loop(std::stop_token token) {
         }
       }
     }
-    std::unique_lock lock(worker_mutex);
-    worker_wake.wait_for(lock, std::chrono::seconds(1));
+    if (paused) {
+      (void)worker_wake.wait_for_change(token, observed_wake);
+    } else {
+      (void)worker_wake.wait_for_change_for(token, observed_wake,
+                                            std::chrono::seconds(1));
+    }
   }
 }
 

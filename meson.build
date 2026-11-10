@@ -65,6 +65,13 @@ monitor_model_tests = executable(
 )
 test('system monitor bounded histories and network rates', monitor_model_tests)
 
+worker_wake_tests = executable(
+  'plainroot-system-monitor-worker-wake-tests',
+  'tests/worker_wake_test.cpp',
+  include_directories: include_directories('src'),
+)
+test('system monitor worker wake behavior', worker_wake_tests)
+
 manifest_tests = executable(
   'plainroot-system-monitor-manifest-tests',
   'tests/application_manifest_test.cpp',
