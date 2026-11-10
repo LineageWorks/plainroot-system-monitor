@@ -1,6 +1,5 @@
 #include "worker_wake.hpp"
 
-#include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <cstdint>
@@ -43,7 +42,7 @@ bool thread_cpu_time_ns(uint64_t* value) {
   return true;
 }
 
-bool timed_wait_uses_blocking_sleep() {
+bool paused_wait_uses_blocking_sleep() {
   using namespace std::chrono_literals;
   plainroot::system_monitor::WorkerWake wake;
   const auto observed = wake.generation();
@@ -57,7 +56,7 @@ bool timed_wait_uses_blocking_sleep() {
     uint64_t cpu_start = 0;
     const bool has_cpu_start = thread_cpu_time_ns(&cpu_start);
     waiter_started.release();
-    changed = wake.wait_for_change_for(token, observed, 200ms);
+    changed = wake.wait_for_change(token, observed);
     uint64_t cpu_end = 0;
     cpu_clock_valid = has_cpu_start && thread_cpu_time_ns(&cpu_end);
     if (cpu_clock_valid) cpu_ns = cpu_end - cpu_start;
@@ -68,31 +67,16 @@ bool timed_wait_uses_blocking_sleep() {
                                                .count());
   });
   waiter_started.acquire();
-  waiter.join();
-
-  return check(!changed, "wait expires when no state change arrives") &&
-         check(elapsed_ns >= 150'000'000ULL,
-               "wait stays asleep for most of its requested interval") &&
-         check(cpu_clock_valid, "thread CPU time is measurable") &&
-         check(cpu_ns < 20'000'000ULL,
-               "wait consumes less than 20 ms of CPU over 200 ms wall time");
-}
-
-bool paused_wait_returns_on_state_change() {
-  plainroot::system_monitor::WorkerWake wake;
-  const auto observed = wake.generation();
-  std::binary_semaphore waiter_started{0};
-  std::atomic<bool> changed{false};
-  std::jthread waiter([&](std::stop_token token) {
-    waiter_started.release();
-    changed.store(wake.wait_for_change(token, observed),
-                  std::memory_order_release);
-  });
-  waiter_started.acquire();
+  std::this_thread::sleep_for(250ms);
   wake.signal();
   waiter.join();
-  return check(changed.load(std::memory_order_acquire),
-               "paused sampling wakes only after a state change");
+
+  return check(changed, "paused wait wakes after a state change") &&
+         check(elapsed_ns >= 200'000'000ULL,
+               "paused wait blocks until the delayed state change") &&
+         check(cpu_clock_valid, "thread CPU time is measurable") &&
+         check(cpu_ns < 20'000'000ULL,
+               "paused wait uses less than 20 ms of CPU over 250 ms wall time");
 }
 
 }  // namespace
@@ -100,8 +84,7 @@ bool paused_wait_returns_on_state_change() {
 int main() {
   return signal_before_wait_is_not_lost() &&
                  timed_wait_remains_asleep_without_a_change() &&
-                 timed_wait_uses_blocking_sleep() &&
-                 paused_wait_returns_on_state_change()
+                 paused_wait_uses_blocking_sleep()
              ? 0
              : 1;
 }
