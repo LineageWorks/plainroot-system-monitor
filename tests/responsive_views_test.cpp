@@ -672,6 +672,41 @@ bool inspect_horizontal_text_clipping(plainroot_ui_context *context,
   return true;
 }
 
+bool inspect_rendered_text(plainroot_ui_context *context,
+                           std::string_view expected,
+                           std::string_view profile, std::string *error) {
+  if (context == nullptr || error == nullptr) return false;
+  std::unique_ptr<plainroot_render_command_list_v2, CommandListDeleter>
+      commands(plainroot_render_command_list_v2_create());
+  if (commands == nullptr ||
+      plainroot_ui_context_emit_v1(context, commands.get()) !=
+          PLAINROOT_UI_RESULT_OK) {
+    *error = std::string(profile) + " could not emit UI text for verification";
+    return false;
+  }
+
+  for (size_t index = 0;
+       index < plainroot_render_command_list_v2_count(commands.get());
+       ++index) {
+    plainroot_render_command_v2 command{};
+    command.struct_size = sizeof(command);
+    if (plainroot_render_command_list_v2_get(commands.get(), index, &command) !=
+            1 ||
+        command.base.type != PLAINROOT_RENDER_COMMAND_TEXT_LAYOUT ||
+        command.layout == nullptr)
+      continue;
+    uint32_t length = 0;
+    const char *text = plainroot_render_text_layout_utf8(command.layout,
+                                                         &length);
+    if (text != nullptr && std::string_view(text, length) == expected)
+      return true;
+  }
+
+  *error = std::string(profile) + " truncates network detail '" +
+           std::string(expected) + "'";
+  return false;
+}
+
 bool test_layout_profiles() {
   const std::filesystem::path data_directory =
       PLAINROOT_SYSTEM_MONITOR_TEST_DATA_DIR;
@@ -771,6 +806,29 @@ bool test_layout_profiles() {
                                      error_buffer.data());
         }
         std::unique_ptr<plainroot_toolkit_lua_view, ViewDeleter> view(raw_view);
+        constexpr std::array<const char *, 3> network_detail_bindings{
+            "network_interface_detail", "network_receive_detail",
+            "network_send_detail"};
+        constexpr std::array<const char *, 3> network_detail_values{
+            "Interface: wlan0", "Receive: 123.4 MiB/s", "Send: 56.7 KiB/s"};
+        if (std::string_view(page.id) == "network") {
+          for (size_t index = 0; index < network_detail_bindings.size();
+               ++index) {
+            const auto result = plainroot_toolkit_lua_view_set_string_v1(
+                view.get(), network_detail_bindings[index],
+                static_cast<uint32_t>(std::char_traits<char>::length(
+                    network_detail_bindings[index])),
+                network_detail_values[index],
+                static_cast<uint32_t>(std::char_traits<char>::length(
+                    network_detail_values[index])),
+                error_buffer.data(), error_buffer.size());
+            if (result != PLAINROOT_TOOLKIT_LUA_RESULT_OK)
+              return require(false,
+                             std::string("sets network detail binding ") +
+                                 network_detail_bindings[index] + ": " +
+                                 error_buffer.data());
+          }
+        }
 
         NativeGraphResources graph_resources;
         NetworkSelectorState selector_state;
@@ -798,6 +856,13 @@ bool test_layout_profiles() {
           char profile[192]{};
           std::snprintf(profile, sizeof(profile), "%s %s font-size=%g",
                         viewport.name, direction_name, font_size);
+          if (std::string_view(page.id) == "network") {
+            for (const char *expected : network_detail_values) {
+              if (!inspect_rendered_text(context.get(), expected, profile,
+                                         &error))
+                return require(false, error);
+            }
+          }
           const plainroot_ui_widget *accessibility_root = nullptr;
           size_t visited = 0;
           if (plainroot_ui_context_get_accessibility_root_v1(

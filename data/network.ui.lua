@@ -56,10 +56,28 @@ return {
                     typography = "label_large",
                   },
                   {
-                    type = "label",
-                    text = "—",
-                    binding = "network_detail_value",
-                    typography = "title_medium",
+                    type = "column",
+                    spacing = 4,
+                    children = {
+                      {
+                        type = "label",
+                        text = "—",
+                        binding = "network_interface_detail",
+                        typography = "title_medium",
+                      },
+                      {
+                        type = "label",
+                        text = "—",
+                        binding = "network_receive_detail",
+                        typography = "title_medium",
+                      },
+                      {
+                        type = "label",
+                        text = "—",
+                        binding = "network_send_detail",
+                        typography = "title_medium",
+                      },
+                    },
                   },
                 },
               },

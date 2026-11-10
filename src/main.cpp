@@ -1040,7 +1040,38 @@ void MonitorApp::update_summaries(const UpdateTask &update) {
     network_summary = std::move(summary);
   }
   set_string("network_summary", network_summary);
-  set_string("network_detail_value", network_summary);
+
+  std::string interface_detail;
+  if (update.interface_name.empty()) {
+    interface_detail = localized("System monitor network summary",
+                                 "No network interface available");
+  } else {
+    interface_detail = localized("System monitor network detail",
+                                 "Interface: %1");
+    interface_detail = replace_first(
+        std::move(interface_detail), "%1",
+        plainroot::system_monitor::interface_name_for_display(
+            update.interface_name));
+  }
+  std::string receive_detail = localized("System monitor network detail",
+                                         "Receive: %1");
+  std::string send_detail = localized("System monitor network detail",
+                                      "Send: %1");
+  const std::string receive_value =
+      update.rates.has_value()
+          ? format_rate(update.rates->receive_bytes_per_second)
+          : "—";
+  const std::string send_value =
+      update.rates.has_value()
+          ? format_rate(update.rates->transmit_bytes_per_second)
+          : "—";
+  receive_detail = replace_first(
+      std::move(receive_detail), "%1", receive_value);
+  send_detail = replace_first(
+      std::move(send_detail), "%1", send_value);
+  set_string("network_interface_detail", interface_detail);
+  set_string("network_receive_detail", receive_detail);
+  set_string("network_send_detail", send_detail);
 }
 
 void MonitorApp::rebuild_interface_options() {
