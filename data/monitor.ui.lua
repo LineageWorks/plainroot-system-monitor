@@ -166,8 +166,20 @@ return {
                       {
                         type = "label",
                         text = "—",
-                        binding = "network_summary",
-                        typography = "title_medium",
+                        binding = "network_interface_detail",
+                        typography = "body_medium",
+                      },
+                      {
+                        type = "label",
+                        text = "—",
+                        binding = "network_receive_detail",
+                        typography = "body_medium",
+                      },
+                      {
+                        type = "label",
+                        text = "—",
+                        binding = "network_send_detail",
+                        typography = "body_medium",
                       },
                     },
                   },

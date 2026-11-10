@@ -1013,37 +1013,9 @@ void MonitorApp::update_summaries(const UpdateTask &update) {
     set_string("memory_available_summary", available);
     set_string("memory_available_value", available);
   }
-  std::string network_summary;
-  if (update.interface_name.empty()) {
-    network_summary = localized("System monitor network summary",
-                                "No network interface available");
-  } else if (!update.rates.has_value()) {
-    std::string summary = localized("System monitor network summary",
-                                    "%1 · waiting for the next sample");
-    network_summary =
-        replace_first(std::move(summary), "%1",
-                      plainroot::system_monitor::interface_name_for_display(
-                          update.interface_name));
-  } else {
-    std::string summary = localized("System monitor network summary",
-                                    "%1 · receive %2 · send %3");
-    summary =
-        replace_first(std::move(summary), "%1",
-                      plainroot::system_monitor::interface_name_for_display(
-                          update.interface_name));
-    summary =
-        replace_first(std::move(summary), "%2",
-                      format_rate(update.rates->receive_bytes_per_second));
-    summary =
-        replace_first(std::move(summary), "%3",
-                      format_rate(update.rates->transmit_bytes_per_second));
-    network_summary = std::move(summary);
-  }
-  set_string("network_summary", network_summary);
-
   std::string interface_detail;
   if (update.interface_name.empty()) {
-    interface_detail = localized("System monitor network summary",
+    interface_detail = localized("System monitor network detail",
                                  "No network interface available");
   } else {
     interface_detail = localized("System monitor network detail",
