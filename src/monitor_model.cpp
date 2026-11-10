@@ -85,7 +85,9 @@ double network_rate_axis_max(std::span<const GraphSample> receive,
   double observed_max = 0.0;
   const auto include = [&observed_max](std::span<const GraphSample> samples) {
     for (const auto &sample : samples) {
-      if (sample.valid != 0 && std::isfinite(sample.y) &&
+      if (sample.valid != 0 && std::isfinite(sample.x) &&
+          sample.x >= -kNetworkRateScaleWindowSeconds &&
+          sample.x <= 0.0 && std::isfinite(sample.y) &&
           sample.y > observed_max)
         observed_max = sample.y;
     }

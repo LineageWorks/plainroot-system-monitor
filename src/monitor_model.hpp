@@ -15,6 +15,7 @@ namespace plainroot::system_monitor {
 inline constexpr std::size_t kHistoryCapacity = 300;
 inline constexpr uint64_t kHistoryWindowNs = 300'000'000'000ULL;
 inline constexpr double kNetworkRateAxisMinimum = 1000.0;
+inline constexpr double kNetworkRateScaleWindowSeconds = 15.0;
 
 struct TimedValue {
   uint64_t timestamp_ns = 0;

@@ -52,7 +52,6 @@ bool test_bounded_history() {
 bool test_network_rate_axis_tracks_visible_traffic() {
   using plainroot::system_monitor::GraphSample;
   using plainroot::system_monitor::History;
-  using plainroot::system_monitor::kHistoryCapacity;
   using plainroot::system_monitor::network_rate_axis_max;
 
   History receive;
@@ -62,7 +61,7 @@ bool test_network_rate_axis_tracks_visible_traffic() {
                  transmit.append(start, 410'000.0),
              "accepts initial high-rate traffic samples"))
     return false;
-  for (std::size_t index = 1; index < kHistoryCapacity; ++index) {
+  for (std::size_t index = 1; index <= 15; ++index) {
     const auto timestamp = start + index * 1'000'000'000ULL;
     if (!receive.append(timestamp, 1200.0) ||
         !transmit.append(timestamp, 600.0))
@@ -73,18 +72,20 @@ bool test_network_rate_axis_tracks_visible_traffic() {
   const double expanded =
       network_rate_axis_max(receive_samples, transmit_samples);
   if (!check(expanded == 5'000'000.0,
-             "expands the range to include a visible traffic burst"))
+             "expands the range for a burst in recent traffic"))
     return false;
 
-  if (!receive.append(start + kHistoryCapacity * 1'000'000'000ULL, 1000.0) ||
-      !transmit.append(start + kHistoryCapacity * 1'000'000'000ULL, 500.0))
+  if (!receive.append(start + 16 * 1'000'000'000ULL, 1000.0) ||
+      !transmit.append(start + 16 * 1'000'000'000ULL, 500.0))
     return check(false, "accepts the next slow traffic sample");
   receive_samples = receive.graph_samples();
   transmit_samples = transmit.graph_samples();
   const double contracted =
       network_rate_axis_max(receive_samples, transmit_samples);
   if (!check(contracted == 2000.0,
-             "contracts the range after the burst leaves visible history"))
+             "contracts after the burst leaves the recent scale window") ||
+      !check(receive_samples.front().x == -16.0,
+             "retains older burst samples in the five-minute graph history"))
     return false;
 
   const std::array<GraphSample, 2> invalid{{
