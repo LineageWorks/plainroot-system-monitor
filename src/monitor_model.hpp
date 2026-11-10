@@ -14,6 +14,7 @@ namespace plainroot::system_monitor {
 
 inline constexpr std::size_t kHistoryCapacity = 300;
 inline constexpr uint64_t kHistoryWindowNs = 300'000'000'000ULL;
+inline constexpr double kNetworkRateAxisMinimum = 1000.0;
 
 struct TimedValue {
   uint64_t timestamp_ns = 0;
@@ -40,6 +41,9 @@ class History final {
   std::size_t size_ = 0;
   uint64_t next_datum_id_ = 1;
 };
+
+double network_rate_axis_max(std::span<const GraphSample> receive,
+                             std::span<const GraphSample> transmit) noexcept;
 
 struct NetworkCounter {
   uint32_t interface_index = 0;

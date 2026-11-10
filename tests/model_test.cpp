@@ -1,5 +1,6 @@
 #include "monitor_model.hpp"
 
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -46,6 +47,52 @@ bool test_bounded_history() {
              "rejects non-finite metric values"))
     return false;
   return true;
+}
+
+bool test_network_rate_axis_tracks_visible_traffic() {
+  using plainroot::system_monitor::GraphSample;
+  using plainroot::system_monitor::History;
+  using plainroot::system_monitor::kHistoryCapacity;
+  using plainroot::system_monitor::network_rate_axis_max;
+
+  History receive;
+  History transmit;
+  constexpr uint64_t start = 1'000'000'000ULL;
+  if (!check(receive.append(start, 2'300'000.0) &&
+                 transmit.append(start, 410'000.0),
+             "accepts initial high-rate traffic samples"))
+    return false;
+  for (std::size_t index = 1; index < kHistoryCapacity; ++index) {
+    const auto timestamp = start + index * 1'000'000'000ULL;
+    if (!receive.append(timestamp, 1200.0) ||
+        !transmit.append(timestamp, 600.0))
+      return check(false, "accepts low-rate traffic samples");
+  }
+  auto receive_samples = receive.graph_samples();
+  auto transmit_samples = transmit.graph_samples();
+  const double expanded =
+      network_rate_axis_max(receive_samples, transmit_samples);
+  if (!check(expanded == 5'000'000.0,
+             "expands the range to include a visible traffic burst"))
+    return false;
+
+  if (!receive.append(start + kHistoryCapacity * 1'000'000'000ULL, 1000.0) ||
+      !transmit.append(start + kHistoryCapacity * 1'000'000'000ULL, 500.0))
+    return check(false, "accepts the next slow traffic sample");
+  receive_samples = receive.graph_samples();
+  transmit_samples = transmit.graph_samples();
+  const double contracted =
+      network_rate_axis_max(receive_samples, transmit_samples);
+  if (!check(contracted == 2000.0,
+             "contracts the range after the burst leaves visible history"))
+    return false;
+
+  const std::array<GraphSample, 2> invalid{{
+      {0.0, 1'000'000.0, 1, 0},
+      {1.0, std::numeric_limits<double>::infinity(), 2, 1},
+  }};
+  return check(network_rate_axis_max(invalid, {}) == 1000.0,
+               "uses a useful idle scale when no valid traffic is visible");
 }
 
 bool test_network_rates() {
@@ -209,7 +256,9 @@ bool test_network_selection_and_recreation() {
 }  // namespace
 
 int main() {
-  return test_bounded_history() && test_network_rates() &&
+  return test_bounded_history() &&
+                 test_network_rate_axis_tracks_visible_traffic() &&
+                 test_network_rates() &&
                  test_interface_name_display() &&
                  test_network_selection_and_recreation()
              ? EXIT_SUCCESS

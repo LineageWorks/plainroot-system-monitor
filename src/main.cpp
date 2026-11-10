@@ -1126,18 +1126,24 @@ void MonitorApp::rebuild_interface_options() {
 }
 
 bool MonitorApp::update_graphs() {
-  const auto graph_samples = [](const History &history) {
-    const auto values = history.graph_samples();
+  const auto to_graph_samples = [](const auto &values) {
     std::vector<plainroot_graph_lua_sample_v1> result;
     result.reserve(values.size());
     for (const auto &value : values)
       result.push_back({value.x, value.y, value.datum_id, value.valid});
     return result;
   };
-  const auto cpu = graph_samples(cpu_history);
-  const auto memory = graph_samples(memory_history);
-  const auto receive = graph_samples(receive_history);
-  const auto transmit = graph_samples(transmit_history);
+  const auto cpu_values = cpu_history.graph_samples();
+  const auto memory_values = memory_history.graph_samples();
+  const auto receive_values = receive_history.graph_samples();
+  const auto transmit_values = transmit_history.graph_samples();
+  const auto cpu = to_graph_samples(cpu_values);
+  const auto memory = to_graph_samples(memory_values);
+  const auto receive = to_graph_samples(receive_values);
+  const auto transmit = to_graph_samples(transmit_values);
+  const auto network_axis_max =
+      plainroot::system_monitor::network_rate_axis_max(receive_values,
+                                                       transmit_values);
   bool success = true;
   auto replace_source =
       [&](GraphPanel &panel, const char *source,
@@ -1163,6 +1169,15 @@ bool MonitorApp::update_graphs() {
     else if (panel.kind == MetricKind::memory)
       replace_source(panel, panel.first_source, memory);
     else {
+      std::array<char, 256> axis_error{};
+      if (plainroot_graph_lua_document_set_axis_domain_v1(
+              panel.document, 1, 0.0, network_axis_max, axis_error.data(),
+              axis_error.size()) != PLAINROOT_GRAPH_LUA_RESULT_OK) {
+        success = false;
+        if (axis_error[0] != '\0')
+          std::fprintf(stderr, "plainroot-system-monitor: %s\n",
+                       axis_error.data());
+      }
       replace_source(panel, panel.first_source, receive);
       replace_source(panel, panel.second_source, transmit);
     }

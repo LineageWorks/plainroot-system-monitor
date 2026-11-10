@@ -80,6 +80,34 @@ std::vector<GraphSample> History::graph_samples() const {
   return result;
 }
 
+double network_rate_axis_max(std::span<const GraphSample> receive,
+                             std::span<const GraphSample> transmit) noexcept {
+  double observed_max = 0.0;
+  const auto include = [&observed_max](std::span<const GraphSample> samples) {
+    for (const auto &sample : samples) {
+      if (sample.valid != 0 && std::isfinite(sample.y) &&
+          sample.y > observed_max)
+        observed_max = sample.y;
+    }
+  };
+  include(receive);
+  include(transmit);
+
+  const double target = std::max(observed_max, kNetworkRateAxisMinimum);
+  const double magnitude = std::pow(10.0, std::floor(std::log10(target)));
+  if (!std::isfinite(magnitude) || magnitude <= 0.0)
+    return std::numeric_limits<double>::max();
+  const double normalized = target / magnitude;
+  const double nice_factor = normalized <= 1.0   ? 1.0
+                             : normalized <= 2.0 ? 2.0
+                             : normalized <= 5.0 ? 5.0
+                                                 : 10.0;
+  const double result = nice_factor * magnitude;
+  return std::isfinite(result) && result > 0.0
+             ? result
+             : std::numeric_limits<double>::max();
+}
+
 std::optional<NetworkRates> calculate_network_rates(
     const NetworkCounter& previous,
     const NetworkCounter& current) noexcept {
