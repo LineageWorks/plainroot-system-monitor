@@ -170,6 +170,28 @@ struct NativeGraphResources {
   std::vector<plainroot_graph_lua_document *> documents;
 };
 
+struct NetworkSelectorState {
+  plainroot_ui_widget *dropdown = nullptr;
+  plainroot_ui_widget *wireless_option = nullptr;
+  plainroot_ui_widget *ethernet_option = nullptr;
+  int32_t selected_value = -1;
+  uint32_t change_count = 0;
+};
+
+void network_selector_changed(void *user_data,
+                              plainroot_ui_widget *dropdown) {
+  auto *state = static_cast<NetworkSelectorState *>(user_data);
+  int32_t value = 0;
+  uint32_t has_value = 0;
+  if (state != nullptr && dropdown != nullptr &&
+      plainroot_ui_dropdown_get_value_v1(dropdown, &value, &has_value) ==
+          PLAINROOT_UI_RESULT_OK &&
+      has_value != 0) {
+    state->selected_value = value;
+    ++state->change_count;
+  }
+}
+
 bool populate_graph_document(plainroot_graph_lua_document *document,
                             std::string *error) {
   plainroot_graph_lua_axis_v1 x_axis{};
@@ -312,26 +334,40 @@ bool attach_graph_slot(plainroot_ui_context *context,
 }
 
 bool attach_network_selector(plainroot_ui_context *context,
-                             plainroot_ui_widget *slot) {
+                             plainroot_ui_widget *slot,
+                             NetworkSelectorState *state) {
   constexpr char placeholder[] = "Automatic";
+  constexpr char wireless_name[] = "wlan0";
+  constexpr char ethernet_name[] = "enp1s0";
   constexpr char accessible_name[] = "Network interface";
   auto *dropdown = plainroot_ui_dropdown_create_v1(
-      context, placeholder, sizeof(placeholder) - 1, 1.0F, nullptr, nullptr);
-  if (dropdown == nullptr ||
+      context, placeholder, sizeof(placeholder) - 1, 1.0F,
+      network_selector_changed, state);
+  auto *automatic = plainroot_ui_list_box_option_create_v1(
+      context, placeholder, sizeof(placeholder) - 1, 0, 0.0F);
+  auto *wireless = plainroot_ui_list_box_option_create_v1(
+      context, wireless_name, sizeof(wireless_name) - 1, 1, 0.0F);
+  auto *ethernet = plainroot_ui_list_box_option_create_v1(
+      context, ethernet_name, sizeof(ethernet_name) - 1, 2, 0.0F);
+  if (state == nullptr || dropdown == nullptr || automatic == nullptr ||
+      wireless == nullptr || ethernet == nullptr ||
       plainroot_ui_widget_set_accessible_name_v1(
           dropdown, accessible_name, sizeof(accessible_name) - 1) !=
           PLAINROOT_UI_RESULT_OK ||
       plainroot_ui_widget_add_child_v1(slot, dropdown) !=
-          PLAINROOT_UI_RESULT_OK)
-    return false;
-
-  auto *automatic = plainroot_ui_list_box_option_create_v1(
-      context, placeholder, sizeof(placeholder) - 1, 0, 0.0F);
-  if (automatic == nullptr ||
+          PLAINROOT_UI_RESULT_OK ||
       plainroot_ui_widget_add_child_v1(dropdown, automatic) !=
           PLAINROOT_UI_RESULT_OK ||
-      plainroot_ui_dropdown_set_value_v1(dropdown, 0) !=
+      plainroot_ui_widget_add_child_v1(dropdown, wireless) !=
+          PLAINROOT_UI_RESULT_OK ||
+      plainroot_ui_widget_add_child_v1(dropdown, ethernet) !=
           PLAINROOT_UI_RESULT_OK)
+    return false;
+  state->dropdown = dropdown;
+  state->wireless_option = wireless;
+  state->ethernet_option = ethernet;
+  if (plainroot_ui_dropdown_set_value_v1(dropdown, 0) !=
+      PLAINROOT_UI_RESULT_OK)
     return false;
   return true;
 }
@@ -342,7 +378,9 @@ bool attach_page_slots(plainroot_ui_context *context,
                        const std::filesystem::path &data_directory,
                        uint32_t direction, const char *language,
                        plainroot_render_text_context *text_context,
-                       NativeGraphResources *resources, std::string *error) {
+                       NativeGraphResources *resources,
+                       NetworkSelectorState *selector_state,
+                       std::string *error) {
   for (size_t index = 0; index < page.slot_count; ++index) {
     const auto &spec = page.slots[index];
     auto *slot = plainroot_toolkit_lua_view_get_slot_v1(
@@ -353,7 +391,7 @@ bool attach_page_slots(plainroot_ui_context *context,
       return false;
     }
     const bool attached = spec.graph_file == nullptr
-        ? attach_network_selector(context, slot)
+        ? attach_network_selector(context, slot, selector_state)
         : attach_graph_slot(context, slot, spec, data_directory, direction,
                             language, text_context, resources, error);
     if (!attached) {
@@ -362,6 +400,152 @@ bool attach_page_slots(plainroot_ui_context *context,
                  spec.id + "'";
       return false;
     }
+  }
+  return true;
+}
+
+plainroot_ui_event_v1 make_event(uint32_t type, uint32_t key = 0,
+                                 float x = 0.0F, float y = 0.0F) {
+  plainroot_ui_event_v1 event{};
+  event.struct_size = sizeof(event);
+  event.type = type;
+  event.key = key;
+  event.x = x;
+  event.y = y;
+  return event;
+}
+
+bool dispatch_click(plainroot_ui_context *context,
+                    const plainroot_ui_rect_v1 &bounds) {
+  if (bounds.width <= 0.0F || bounds.height <= 0.0F) return false;
+  const float x = bounds.x + bounds.width * 0.5F;
+  const float y = bounds.y + bounds.height * 0.5F;
+  auto down = make_event(PLAINROOT_UI_EVENT_POINTER_DOWN, 0, x, y);
+  auto up = make_event(PLAINROOT_UI_EVENT_POINTER_UP, 0, x, y);
+  return plainroot_ui_context_handle_event_v1(context, &down) ==
+             PLAINROOT_UI_RESULT_OK &&
+         plainroot_ui_context_handle_event_v1(context, &up) ==
+             PLAINROOT_UI_RESULT_OK;
+}
+
+void collect_focused_widgets(const plainroot_ui_widget *widget,
+                             std::string *focused, size_t depth = 0) {
+  if (widget == nullptr || focused == nullptr || depth > 64) return;
+  plainroot_ui_accessibility_info_v1 info{};
+  info.struct_size = sizeof(info);
+  if (plainroot_ui_widget_accessibility_v1(widget, &info) ==
+          PLAINROOT_UI_RESULT_OK &&
+      (info.state & PLAINROOT_UI_WIDGET_STATE_FOCUSED) != 0) {
+    if (!focused->empty()) focused->append(", ");
+    if (info.name_utf8 != nullptr && info.name_length != 0)
+      focused->append(info.name_utf8, info.name_length);
+    else
+      focused->append("role=").append(std::to_string(info.role));
+  }
+  size_t count = 0;
+  if (plainroot_ui_widget_accessibility_child_count_v1(widget, &count) !=
+      PLAINROOT_UI_RESULT_OK)
+    return;
+  for (size_t index = 0; index < count; ++index) {
+    const plainroot_ui_widget *child = nullptr;
+    if (plainroot_ui_widget_accessibility_child_at_v1(widget, index, &child) ==
+        PLAINROOT_UI_RESULT_OK)
+      collect_focused_widgets(child, focused, depth + 1);
+  }
+}
+
+bool test_network_selector_interaction(plainroot_ui_context *context,
+                                       NetworkSelectorState *state,
+                                       float width, float height,
+                                       std::string_view direction,
+                                       std::string *error) {
+  if (context == nullptr || state == nullptr || state->dropdown == nullptr ||
+      state->wireless_option == nullptr || state->ethernet_option == nullptr ||
+      error == nullptr)
+    return false;
+  plainroot_ui_rect_v1 bounds{};
+  bounds.struct_size = sizeof(bounds);
+  bounds.width = width;
+  bounds.height = height;
+  if (plainroot_ui_context_layout_v1(context, &bounds) !=
+      PLAINROOT_UI_RESULT_OK)
+    return require(false, "lays out Network before interaction");
+
+  state->change_count = 0;
+  plainroot_ui_accessibility_info_v1 accessibility{};
+  accessibility.struct_size = sizeof(accessibility);
+  bool selector_focused = false;
+  for (size_t attempt = 0; attempt < 8 && !selector_focused; ++attempt) {
+    auto tab = make_event(PLAINROOT_UI_EVENT_KEY_DOWN, PLAINROOT_UI_KEY_TAB);
+    auto tab_up = make_event(PLAINROOT_UI_EVENT_KEY_UP, PLAINROOT_UI_KEY_TAB);
+    if (plainroot_ui_context_handle_event_v1(context, &tab) !=
+            PLAINROOT_UI_RESULT_OK ||
+        plainroot_ui_context_handle_event_v1(context, &tab_up) !=
+            PLAINROOT_UI_RESULT_OK)
+      return require(false, "dispatches Tab through Network focus order");
+    accessibility = {};
+    accessibility.struct_size = sizeof(accessibility);
+    selector_focused =
+        plainroot_ui_widget_accessibility_v1(state->dropdown, &accessibility) ==
+            PLAINROOT_UI_RESULT_OK &&
+        (accessibility.state & PLAINROOT_UI_WIDGET_STATE_FOCUSED) != 0;
+  }
+  if (!selector_focused) {
+    const plainroot_ui_widget *accessibility_root = nullptr;
+    std::string focused;
+    if (plainroot_ui_context_get_accessibility_root_v1(context,
+                                                       &accessibility_root) ==
+        PLAINROOT_UI_RESULT_OK)
+      collect_focused_widgets(accessibility_root, &focused);
+    *error = std::string(direction) +
+             " Network selector is not keyboard focused; focused widget(s): " +
+             (focused.empty() ? "none" : focused);
+    return false;
+  }
+
+  auto enter = make_event(PLAINROOT_UI_EVENT_KEY_DOWN,
+                          PLAINROOT_UI_KEY_ENTER);
+  auto down = make_event(PLAINROOT_UI_EVENT_KEY_DOWN, PLAINROOT_UI_KEY_DOWN);
+  if (plainroot_ui_context_handle_event_v1(context, &enter) !=
+          PLAINROOT_UI_RESULT_OK ||
+      plainroot_ui_context_handle_event_v1(context, &down) !=
+          PLAINROOT_UI_RESULT_OK ||
+      plainroot_ui_context_handle_event_v1(context, &enter) !=
+          PLAINROOT_UI_RESULT_OK ||
+      state->selected_value != 1 || state->change_count != 1) {
+    *error = std::string(direction) +
+             " keyboard selection did not update wlan0";
+    return false;
+  }
+
+  if (plainroot_ui_dropdown_set_value_v1(state->dropdown, 0) !=
+      PLAINROOT_UI_RESULT_OK)
+    return require(false, "resets the selector before pointer interaction");
+  state->change_count = 0;
+  plainroot_ui_rect_v1 dropdown_bounds{};
+  dropdown_bounds.struct_size = sizeof(dropdown_bounds);
+  plainroot_ui_rect_v1 option_bounds{};
+  option_bounds.struct_size = sizeof(option_bounds);
+  if (plainroot_ui_widget_bounds_v1(state->dropdown, &dropdown_bounds) !=
+          PLAINROOT_UI_RESULT_OK ||
+      !dispatch_click(context, dropdown_bounds) ||
+      plainroot_ui_context_layout_v1(context, &bounds) !=
+          PLAINROOT_UI_RESULT_OK ||
+      plainroot_ui_widget_bounds_v1(state->ethernet_option, &option_bounds) !=
+          PLAINROOT_UI_RESULT_OK ||
+      !dispatch_click(context, option_bounds) || state->selected_value != 2 ||
+      state->change_count != 1) {
+    *error = std::string(direction) +
+             " pointer selection did not update enp1s0";
+    return false;
+  }
+  uint32_t is_open = 1;
+  if (plainroot_ui_dropdown_get_open_v1(state->dropdown, &is_open) !=
+          PLAINROOT_UI_RESULT_OK ||
+      is_open != 0) {
+    *error = std::string(direction) +
+             " pointer selection left the Network menu open";
+    return false;
   }
   return true;
 }
@@ -504,11 +688,13 @@ bool test_layout_profiles() {
         std::unique_ptr<plainroot_toolkit_lua_view, ViewDeleter> view(raw_view);
 
         NativeGraphResources graph_resources;
+        NetworkSelectorState selector_state;
         std::string error;
         const char *language = direction == PLAINROOT_UI_TEXT_RTL ? "ar" : "en";
         if (!attach_page_slots(context.get(), view.get(), page,
                                data_directory, direction, language,
-                               text_context.get(), &graph_resources, &error))
+                               text_context.get(), &graph_resources,
+                               &selector_state, &error))
           return require(false, std::string(page.id) + ": " + error);
 
         for (const auto &viewport : viewports) {
@@ -541,6 +727,15 @@ bool test_layout_profiles() {
                                      " exposes too few layout nodes"
                                : std::string(page.id) + ": " + error);
           }
+          if (std::string_view(page.id) == "network" &&
+              std::string_view(viewport.name) == "phone" &&
+              font_size == font_sizes.front() &&
+              !test_network_selector_interaction(
+                  context.get(), &selector_state, viewport.width,
+                  viewport.height,
+                  direction == PLAINROOT_UI_TEXT_RTL ? "RTL" : "LTR",
+                  &error))
+            return require(false, error);
         }
       }
     }
