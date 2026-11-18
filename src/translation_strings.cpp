@@ -15,7 +15,7 @@
     N_("System monitor page description",
        "Physical memory usage for the last five minutes."),
     N_("System monitor page description",
-       "Receive and transmit rates for the selected network interface."),
+       "Download and upload rates for the selected network interface."),
     N_("System monitor pause switch", "Pause sampling"),
     N_("System monitor sampling status", "Collecting one sample per second"),
     N_("System monitor graph selection hint",
@@ -29,13 +29,15 @@
     N_("System monitor navigation destination", "Network"),
     N_("System monitor graph title", "CPU usage"),
     N_("System monitor graph title", "Memory used"),
-    N_("System monitor graph title", "Network traffic"),
+    N_("System monitor graph title", "Download rate"),
+    N_("System monitor graph title", "Upload rate"),
     N_("System monitor metric label", "Current reading"),
     N_("System monitor metric label", "Used"),
     N_("System monitor metric label", "Available"),
     N_("Accessible graph name", "CPU utilization history"),
     N_("Accessible graph name", "Memory utilization history"),
-    N_("Accessible graph name", "Network receive and transmit rate history"),
+    N_("Accessible graph name", "Network download rate history"),
+    N_("Accessible graph name", "Network upload rate history"),
     N_("Accessible graph description",
        "CPU usage percentage for the last five minutes. Use arrow keys to "
        "inspect samples."),
@@ -43,8 +45,11 @@
        "Memory usage percentage for the last five minutes. Use arrow keys to "
        "inspect samples."),
     N_("Accessible graph description",
-       "Receive and transmit byte rates for the selected interface. Use arrow "
-       "keys to inspect samples."),
+       "Network download rate for the selected interface over the last five "
+       "minutes. Use arrow keys to inspect samples."),
+    N_("Accessible graph description",
+       "Network upload rate for the selected interface over the last five "
+       "minutes. Use arrow keys to inspect samples."),
     N_("System monitor network interface label", "Network interface"),
     N_("System monitor network interface placeholder", "Automatic"),
     N_("System monitor network interface option", "Automatic"),

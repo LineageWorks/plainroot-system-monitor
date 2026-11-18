@@ -51,7 +51,8 @@ install_data(
   'data/network.ui.lua',
   'data/cpu.graph.lua',
   'data/memory.graph.lua',
-  'data/network.graph.lua',
+  'data/network-download.graph.lua',
+  'data/network-upload.graph.lua',
   install_dir: install_data_dir,
 )
 

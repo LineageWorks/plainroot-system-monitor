@@ -266,7 +266,12 @@ std::filesystem::path data_directory() {
   return source;
 }
 
-enum class MetricKind { cpu, memory, network };
+enum class MetricKind { cpu, memory, network_download, network_upload };
+
+bool is_network_metric(MetricKind kind) noexcept {
+  return kind == MetricKind::network_download ||
+         kind == MetricKind::network_upload;
+}
 
 struct MonitorApp;
 
@@ -280,8 +285,7 @@ struct GraphPanel {
   std::string title;
   std::string accessible_name;
   std::string accessible_description;
-  const char *first_source = nullptr;
-  const char *second_source = nullptr;
+  const char *source = nullptr;
 };
 
 struct UpdateTask {
@@ -307,7 +311,7 @@ struct MonitorApp {
   std::filesystem::path data_dir;
   std::string language = "en";
   uint32_t text_direction = PLAINROOT_UI_TEXT_LTR;
-  std::array<GraphPanel, 5> panels{};
+  std::array<GraphPanel, 6> panels{};
   std::vector<NetworkInterface> interfaces;
   std::vector<plainroot_ui_widget *> interface_options;
   History cpu_history;
@@ -394,7 +398,8 @@ std::string selection_summary(const GraphPanel &panel, double x, double y) {
   case MetricKind::memory:
     metric = value + "%";
     break;
-  case MetricKind::network:
+  case MetricKind::network_download:
+  case MetricKind::network_upload:
     metric = format_rate(y);
     break;
   }
@@ -434,7 +439,7 @@ int graph_format_tick(void *user_data, uint32_t axis, double value,
       else
         label = "-" + format_number(seconds, 0, 0) + "s";
     }
-  } else if (panel->kind == MetricKind::network) {
+  } else if (is_network_metric(panel->kind)) {
     label = format_rate(value);
   } else {
     label = format_number(value, 0, 0) + "%";
@@ -642,14 +647,10 @@ bool create_graph_pages(MonitorApp &app) {
   const std::string cpu_title = tr("System monitor graph title", "CPU usage");
   const std::string memory_title =
       tr("System monitor graph title", "Memory used");
-  const std::string network_title =
-      tr("System monitor graph title", "Network traffic");
   const std::string cpu_name =
       tr("Accessible graph name", "CPU utilization history");
   const std::string memory_name =
       tr("Accessible graph name", "Memory utilization history");
-  const std::string network_name =
-      tr("Accessible graph name", "Network receive and transmit rate history");
   const std::string cpu_description =
       tr("Accessible graph description",
          "CPU usage percentage for the last five minutes. Use arrow keys to "
@@ -658,15 +659,26 @@ bool create_graph_pages(MonitorApp &app) {
       tr("Accessible graph description",
          "Memory usage percentage for the last five minutes. Use arrow keys to "
          "inspect samples.");
-  const std::string network_description =
-      tr("Accessible graph description",
-         "Receive and transmit byte rates for the selected interface. Use "
-         "arrow keys to inspect samples.");
+  const std::string download_title =
+      tr("System monitor graph title", "Download rate");
+  const std::string upload_title =
+      tr("System monitor graph title", "Upload rate");
+  const std::string download_name =
+      tr("Accessible graph name", "Network download rate history");
+  const std::string upload_name =
+      tr("Accessible graph name", "Network upload rate history");
+  const std::string download_description = tr(
+      "Accessible graph description",
+      "Network download rate for the selected interface over the last five "
+      "minutes. Use arrow keys to inspect samples.");
+  const std::string upload_description = tr(
+      "Accessible graph description",
+      "Network upload rate for the selected interface over the last five "
+      "minutes. Use arrow keys to inspect samples.");
   auto init_panel = [&](std::size_t index, MetricKind kind,
                         const std::filesystem::path &spec,
                         const std::string &title, const std::string &name,
-                        const std::string &description, const char *first,
-                        const char *second) {
+                        const std::string &description, const char *source) {
     auto &panel = app.panels[index];
     panel.owner = &app;
     panel.kind = kind;
@@ -674,29 +686,32 @@ bool create_graph_pages(MonitorApp &app) {
     panel.title = title;
     panel.accessible_name = name;
     panel.accessible_description = description;
-    panel.first_source = first;
-    panel.second_source = second;
+    panel.source = source;
   };
   init_panel(0, MetricKind::cpu, app.data_dir / "cpu.graph.lua", cpu_title,
-             cpu_name, cpu_description, kCpuSource, nullptr);
+             cpu_name, cpu_description, kCpuSource);
   init_panel(1, MetricKind::memory, app.data_dir / "memory.graph.lua",
-             memory_title, memory_name, memory_description, kMemorySource,
-             nullptr);
+             memory_title, memory_name, memory_description, kMemorySource);
   init_panel(2, MetricKind::cpu, app.data_dir / "cpu.graph.lua", cpu_title,
-             cpu_name, cpu_description, kCpuSource, nullptr);
+             cpu_name, cpu_description, kCpuSource);
   init_panel(3, MetricKind::memory, app.data_dir / "memory.graph.lua",
-             memory_title, memory_name, memory_description, kMemorySource,
-             nullptr);
-  init_panel(4, MetricKind::network, app.data_dir / "network.graph.lua",
-             network_title, network_name, network_description, kReceiveSource,
-             kTransmitSource);
+             memory_title, memory_name, memory_description, kMemorySource);
+  init_panel(4, MetricKind::network_download,
+             app.data_dir / "network-download.graph.lua", download_title,
+             download_name, download_description, kReceiveSource);
+  init_panel(5, MetricKind::network_upload,
+             app.data_dir / "network-upload.graph.lua", upload_title,
+             upload_name, upload_description, kTransmitSource);
   if (!load_graph_panel(app, app.panels[0], slot(0, "overview_cpu_graph")) ||
       !load_graph_panel(app, app.panels[1],
                         slot(0, "overview_memory_graph")) ||
       !load_graph_panel(app, app.panels[2], slot(1, "cpu_graph")) ||
       !load_graph_panel(app, app.panels[3], slot(2, "memory_graph")) ||
       !create_network_selector(app, slot(3, "network_interface_selector")) ||
-      !load_graph_panel(app, app.panels[4], slot(3, "network_graph")))
+      !load_graph_panel(app, app.panels[4],
+                        slot(3, "network_download_graph")) ||
+      !load_graph_panel(app, app.panels[5],
+                        slot(3, "network_upload_graph")))
     return false;
 
   plainroot_toolkit_lua_navigation_manifest_v1 navigation{};
@@ -1137,10 +1152,14 @@ bool MonitorApp::update_graphs() {
     if (panel.document == nullptr || panel.view == nullptr)
       continue;
     if (panel.kind == MetricKind::cpu)
-      replace_source(panel, panel.first_source, cpu);
+      replace_source(panel, panel.source, cpu);
     else if (panel.kind == MetricKind::memory)
-      replace_source(panel, panel.first_source, memory);
-    else {
+      replace_source(panel, panel.source, memory);
+    else if (is_network_metric(panel.kind)) {
+      const auto &samples = panel.kind == MetricKind::network_download
+                                ? receive
+                                : transmit;
+      replace_source(panel, panel.source, samples);
       std::array<char, 256> axis_error{};
       if (plainroot_graph_lua_document_set_axis_domain_v1(
               panel.document, 1, 0.0, network_axis_max, axis_error.data(),
@@ -1150,8 +1169,6 @@ bool MonitorApp::update_graphs() {
           std::fprintf(stderr, "plainroot-system-monitor: %s\n",
                        axis_error.data());
       }
-      replace_source(panel, panel.first_source, receive);
-      replace_source(panel, panel.second_source, transmit);
     }
     std::array<char, 256> error{};
     if (plainroot_toolkit_graph_view_refresh_v1(panel.view, error.data(),

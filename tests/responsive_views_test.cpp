@@ -37,7 +37,7 @@ struct SlotSpec {
 struct PageSpec {
   const char *id;
   const char *file;
-  std::array<SlotSpec, 2> slots;
+  std::array<SlotSpec, 3> slots;
   size_t slot_count;
 };
 
@@ -59,9 +59,12 @@ constexpr std::array<PageSpec, 4> kPages{{
     {"network", "network.ui.lua",
      {{{"network_interface_selector", nullptr, nullptr, nullptr, 0.0F,
         0.0F},
-       {"network_graph", "network.graph.lua", "Network rates",
-        "Receive and transmit rate history", 280.0F, 236.0F}}},
-     2},
+       {"network_download_graph", "network-download.graph.lua",
+        "Download rate", "Network download rate history", 280.0F,
+        236.0F},
+       {"network_upload_graph", "network-upload.graph.lua", "Upload rate",
+        "Network upload rate history", 280.0F, 236.0F}}},
+     3},
 }};
 
 constexpr std::array<const char *, 4> kRouteIds{

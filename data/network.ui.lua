@@ -28,7 +28,7 @@ return {
                   {
                     type = "paragraph",
                     text = {
-                      message = "Receive and transmit rates for the selected network interface.",
+                      message = "Download and upload rates for the selected network interface.",
                       context = "System monitor page description",
                     },
                   },
@@ -90,7 +90,16 @@ return {
                 binding = "graph_selection",
                 typography = "body_small",
               },
-              { type = "slot", id = "network_graph" },
+              {
+                type = "adaptive_grid",
+                min_column_width = 340,
+                max_columns = 2,
+                spacing = 12,
+                children = {
+                  { type = "slot", id = "network_download_graph" },
+                  { type = "slot", id = "network_upload_graph" },
+                },
+              },
             },
           },
         },

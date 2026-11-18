@@ -7,13 +7,7 @@ return {
   },
   layers = {
     {
-      id = "network-receive",
-      type = "line",
-      data_source = "monitor.network.receive_rate",
-      action_id = "monitor.network.receive.selected",
-    },
-    {
-      id = "network-transmit",
+      id = "network-upload",
       type = "line",
       data_source = "monitor.network.transmit_rate",
       action_id = "monitor.network.transmit.selected",
