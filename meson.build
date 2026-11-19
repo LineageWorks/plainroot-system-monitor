@@ -47,6 +47,7 @@ install_data(
   'data/application.lua',
   'data/monitor.ui.lua',
   'data/cpu.ui.lua',
+  'data/cpu-core.graph.lua',
   'data/memory.ui.lua',
   'data/network.ui.lua',
   'data/cpu.graph.lua',

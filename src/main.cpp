@@ -18,6 +18,7 @@
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
+#include <map>
 #include <memory>
 #include <new>
 #include <optional>
@@ -41,6 +42,7 @@ namespace {
 
 using plainroot::system_info::NetworkInterface;
 using plainroot::system_monitor::History;
+using plainroot::system_monitor::CpuCoreUsage;
 using plainroot::system_monitor::NetworkCounter;
 using plainroot::system_monitor::NetworkRates;
 
@@ -48,6 +50,7 @@ constexpr char kDomain[] = "plainroot-system-monitor";
 constexpr char kPausedKeyName[] = "monitor.sampling_paused";
 constexpr char kSelectedInterfaceKeyName[] = "monitor.selected_interface";
 constexpr char kCpuSource[] = "monitor.cpu.percent";
+constexpr char kCpuCoreSource[] = "monitor.cpu.core.usage";
 constexpr char kMemorySource[] = "monitor.memory.percent";
 constexpr char kReceiveSource[] = "monitor.network.receive_rate";
 constexpr char kTransmitSource[] = "monitor.network.transmit_rate";
@@ -278,7 +281,7 @@ std::filesystem::path data_directory() {
   return source;
 }
 
-enum class MetricKind { cpu, memory, network_download, network_upload };
+enum class MetricKind { cpu, cpu_core, memory, network_download, network_upload };
 
 bool is_network_metric(MetricKind kind) noexcept {
   return kind == MetricKind::network_download ||
@@ -294,6 +297,7 @@ struct GraphPanel {
   plainroot_ui_widget *card = nullptr;
   std::filesystem::path spec_path;
   MetricKind kind = MetricKind::cpu;
+  uint32_t core_index = 0;
   std::string title;
   std::string accessible_name;
   std::string accessible_description;
@@ -302,10 +306,20 @@ struct GraphPanel {
 
 struct UpdateTask {
   plainroot_system_info_snapshot_v1 system{};
+  uint64_t cpu_cores_timestamp_ns = 0;
+  bool cpu_cores_available = false;
+  std::vector<CpuCoreUsage> cpu_cores;
   uint64_t network_timestamp_ns = 0;
   std::vector<NetworkInterface> interfaces;
   std::string interface_name;
   std::optional<NetworkRates> rates;
+};
+
+struct CpuCoreGraph {
+  History history;
+  GraphPanel panel;
+  bool online = false;
+  bool ready = false;
 };
 
 struct MonitorApp {
@@ -324,6 +338,8 @@ struct MonitorApp {
   std::string language = "en";
   uint32_t text_direction = PLAINROOT_UI_TEXT_LTR;
   std::array<GraphPanel, 6> panels{};
+  plainroot_ui_widget *cpu_core_grid = nullptr;
+  std::map<uint32_t, std::unique_ptr<CpuCoreGraph>> cpu_core_graphs;
   std::vector<NetworkInterface> interfaces;
   std::vector<plainroot_ui_widget *> interface_options;
   History cpu_history;
@@ -343,6 +359,13 @@ struct MonitorApp {
         panel.view = nullptr;
       }
     }
+    for (auto &[core_index, graph] : cpu_core_graphs) {
+      (void)core_index;
+      if (graph->panel.view != nullptr) {
+        plainroot_toolkit_graph_view_destroy_v1(graph->panel.view);
+        graph->panel.view = nullptr;
+      }
+    }
     for (auto &view : lua_views) {
       if (view == nullptr)
         continue;
@@ -359,6 +382,13 @@ struct MonitorApp {
       if (panel.document != nullptr) {
         (void)plainroot_graph_lua_document_destroy_v1(panel.document);
         panel.document = nullptr;
+      }
+    }
+    for (auto &[core_index, graph] : cpu_core_graphs) {
+      (void)core_index;
+      if (graph->panel.document != nullptr) {
+        (void)plainroot_graph_lua_document_destroy_v1(graph->panel.document);
+        graph->panel.document = nullptr;
       }
     }
     if (navigation_host != nullptr) {
@@ -407,6 +437,13 @@ std::string selection_summary(const GraphPanel &panel, double x, double y) {
   case MetricKind::cpu:
     metric = value + "%";
     break;
+  case MetricKind::cpu_core: {
+    metric = replace_first(
+        localized("System monitor CPU core reading", "Core %1: %2"),
+        "%1", format_number(panel.core_index, 0, 0));
+    metric = replace_first(std::move(metric), "%2", value + "%");
+    break;
+  }
   case MetricKind::memory:
     metric = value + "%";
     break;
@@ -655,6 +692,11 @@ bool create_graph_pages(MonitorApp &app) {
         app.lua_views[view_index], id,
         static_cast<uint32_t>(std::char_traits<char>::length(id)));
   };
+  app.cpu_core_grid = plainroot_ui_adaptive_grid_create_v1(
+      app.context, 320.0F, 4, 16.0F, 16.0F, 0.0F);
+  if (app.cpu_core_grid == nullptr ||
+      !add_child(slot(1, "cpu_core_graphs"), app.cpu_core_grid))
+    return false;
 
   const std::string cpu_title = tr("System monitor graph title", "CPU usage");
   const std::string memory_title =
@@ -793,6 +835,55 @@ bool create_graph_pages(MonitorApp &app) {
              PLAINROOT_TOOLKIT_RESULT_OK;
 }
 
+bool ensure_cpu_core_graph(MonitorApp &app, uint32_t core_index) {
+  try {
+    auto found = app.cpu_core_graphs.find(core_index);
+    if (found == app.cpu_core_graphs.end()) {
+      auto graph = std::make_unique<CpuCoreGraph>();
+      graph->panel.owner = &app;
+      graph->panel.kind = MetricKind::cpu_core;
+      graph->panel.core_index = core_index;
+      graph->panel.spec_path = app.data_dir / "cpu-core.graph.lua";
+      graph->panel.source = kCpuCoreSource;
+      found = app.cpu_core_graphs.emplace(core_index, std::move(graph)).first;
+    }
+
+    auto &graph = *found->second;
+    graph.online = true;
+    auto &panel = graph.panel;
+    if (!graph.ready) {
+      if (panel.document != nullptr || panel.view != nullptr) {
+        graph.online = false;
+        return false;
+      }
+      const auto index = format_number(core_index, 0, 0);
+      panel.title = replace_first(
+          localized("System monitor CPU core title", "Core %1"), "%1",
+          index);
+      panel.accessible_name = replace_first(
+          localized("Accessible graph name",
+                    "CPU core %1 utilization history"),
+          "%1", index);
+      panel.accessible_description = replace_first(
+          localized("Accessible graph description",
+                    "CPU utilization for core %1 over the last five minutes. "
+                    "Use arrow keys to inspect samples."),
+          "%1", index);
+      if (!load_graph_panel(app, panel, app.cpu_core_grid)) {
+        graph.online = false;
+        if (panel.card != nullptr)
+          (void)plainroot_ui_widget_set_visible_v1(panel.card, 0);
+        return false;
+      }
+      graph.ready = true;
+    }
+    return plainroot_ui_widget_set_visible_v1(panel.card, 1) ==
+           PLAINROOT_UI_RESULT_OK;
+  } catch (...) {
+    return false;
+  }
+}
+
 plainroot_render_text_context *
 create_graph_text_context(plainroot_toolkit_font_set *font_set) {
   if (font_set == nullptr)
@@ -912,6 +1003,7 @@ void MonitorApp::sample_loop(std::stop_token token) {
     return;
   }
   plainroot::system_monitor::NetworkRateTracker network_tracker;
+  plainroot::system_monitor::CpuCoreRateTracker cpu_core_tracker;
   bool was_paused = false;
   while (!token.stop_requested()) {
     const auto observed_wake = worker_wake.generation();
@@ -928,6 +1020,7 @@ void MonitorApp::sample_loop(std::stop_token token) {
     if (paused) {
       if (!was_paused) {
         network_tracker.reset();
+        cpu_core_tracker.reset();
         sampler = plainroot::system_info::Sampler{};
         was_paused = true;
       }
@@ -935,12 +1028,14 @@ void MonitorApp::sample_loop(std::stop_token token) {
       if (was_paused) {
         sampler = plainroot::system_info::Sampler{};
         network_tracker.reset();
+        cpu_core_tracker.reset();
         was_paused = false;
       }
       std::string sample_error;
       const auto system = sampler.sample(&sample_error);
       auto network = plainroot::system_info::sample_network(&sample_error);
-      if (!system && !network) {
+      auto cpu_cores = plainroot::system_info::sample_cpu_cores(&sample_error);
+      if (!system && !network && !cpu_cores) {
         if (!sample_error.empty())
           std::fprintf(stderr, "plainroot-system-monitor: %s\n",
                        sample_error.c_str());
@@ -951,6 +1046,17 @@ void MonitorApp::sample_loop(std::stop_token token) {
         update->owner = this;
         if (system)
           update->system = *system;
+        if (cpu_cores) {
+          update->cpu_cores_available = true;
+          update->cpu_cores_timestamp_ns =
+              cpu_cores->timestamp_monotonic_ns;
+          std::vector<plainroot::system_monitor::CpuCoreCounter> counters;
+          counters.reserve(cpu_cores->cores.size());
+          for (const auto &core : cpu_cores->cores)
+            counters.push_back(
+                {core.core_index, core.total_ticks, core.idle_ticks});
+          update->cpu_cores = cpu_core_tracker.observe(counters);
+        }
         if (network) {
           update->network_timestamp_ns = network->timestamp_monotonic_ns;
           for (const auto &item : network->interfaces) {
@@ -1197,6 +1303,22 @@ bool MonitorApp::update_graphs() {
         std::fprintf(stderr, "plainroot-system-monitor: %s\n", error.data());
     }
   }
+  for (auto &[core_index, graph] : cpu_core_graphs) {
+    (void)core_index;
+    if (!graph->online || !graph->ready)
+      continue;
+    const auto values = graph->history.graph_samples();
+    const auto samples = to_graph_samples(values);
+    replace_source(graph->panel, graph->panel.source, samples);
+    std::array<char, 256> error{};
+    if (plainroot_toolkit_graph_view_refresh_v1(
+            graph->panel.view, error.data(), error.size()) !=
+        PLAINROOT_TOOLKIT_GRAPH_VIEW_RESULT_OK) {
+      success = false;
+      if (error[0] != '\0')
+        std::fprintf(stderr, "plainroot-system-monitor: %s\n", error.data());
+    }
+  }
   return success;
 }
 
@@ -1211,6 +1333,33 @@ void MonitorApp::apply_update(UpdateTask &update) {
         100.0 * static_cast<double>(update.system.memory_used_bytes) /
         static_cast<double>(update.system.memory_total_bytes);
     (void)memory_history.append(timestamp, std::clamp(percent, 0.0, 100.0));
+  }
+
+  if (update.cpu_cores_available) {
+    for (auto &[core_index, graph] : cpu_core_graphs) {
+      (void)core_index;
+      graph->online = false;
+    }
+    for (const auto &core : update.cpu_cores) {
+      if (!ensure_cpu_core_graph(*this, core.core_index)) {
+        set_string("sampling_status",
+                   localized("System monitor status",
+                             "A CPU core chart could not be created."));
+        continue;
+      }
+      auto &graph = *cpu_core_graphs.at(core.core_index);
+      if (core.valid) {
+        (void)graph.history.append(update.cpu_cores_timestamp_ns,
+                                   std::clamp(core.usage_percent, 0.0, 100.0));
+      } else {
+        graph.history.clear();
+      }
+    }
+    for (auto &[core_index, graph] : cpu_core_graphs) {
+      (void)core_index;
+      if (!graph->online && graph->panel.card != nullptr)
+        (void)plainroot_ui_widget_set_visible_v1(graph->panel.card, 0);
+    }
   }
 
   const bool interfaces_changed =

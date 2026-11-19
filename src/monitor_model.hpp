@@ -33,6 +33,10 @@ struct GraphSample {
 class History final {
  public:
   bool append(uint64_t timestamp_ns, double value) noexcept;
+  void clear() noexcept {
+    begin_ = 0;
+    size_ = 0;
+  }
   std::size_t size() const noexcept { return size_; }
   std::vector<GraphSample> graph_samples() const;
 
@@ -41,6 +45,28 @@ class History final {
   std::size_t begin_ = 0;
   std::size_t size_ = 0;
   uint64_t next_datum_id_ = 1;
+};
+
+struct CpuCoreCounter {
+  uint32_t core_index = 0;
+  uint64_t total_ticks = 0;
+  uint64_t idle_ticks = 0;
+};
+
+struct CpuCoreUsage {
+  uint32_t core_index = 0;
+  double usage_percent = 0.0;
+  bool valid = false;
+};
+
+class CpuCoreRateTracker final {
+ public:
+  std::vector<CpuCoreUsage> observe(
+      std::span<const CpuCoreCounter> counters);
+  void reset() noexcept { previous_.clear(); }
+
+ private:
+  std::vector<CpuCoreCounter> previous_;
 };
 
 double network_rate_axis_max(std::span<const GraphSample> receive,

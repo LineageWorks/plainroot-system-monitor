@@ -64,6 +64,28 @@ return {
                 typography = "body_small",
               },
               { type = "slot", id = "cpu_graph" },
+              {
+                type = "column",
+                spacing = 4,
+                children = {
+                  {
+                    type = "label",
+                    text = {
+                      message = "Per-core utilization",
+                      context = "System monitor CPU core section",
+                    },
+                    typography = "title_large",
+                  },
+                  {
+                    type = "paragraph",
+                    text = {
+                      message = "Each chart shows one logical CPU core over the last five minutes.",
+                      context = "System monitor CPU core section description",
+                    },
+                  },
+                },
+              },
+              { type = "slot", id = "cpu_core_graphs" },
             },
           },
         },

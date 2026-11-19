@@ -80,6 +80,39 @@ std::vector<GraphSample> History::graph_samples() const {
   return result;
 }
 
+std::vector<CpuCoreUsage> CpuCoreRateTracker::observe(
+    std::span<const CpuCoreCounter> counters) {
+  std::vector<CpuCoreUsage> usages;
+  usages.reserve(counters.size());
+  for (const auto& current : counters) {
+    CpuCoreUsage usage{};
+    usage.core_index = current.core_index;
+    const auto previous = std::lower_bound(
+        previous_.begin(), previous_.end(), current.core_index,
+        [](const auto& counter, uint32_t core_index) {
+          return counter.core_index < core_index;
+        });
+    if (previous != previous_.end() &&
+        previous->core_index == current.core_index &&
+        current.total_ticks > previous->total_ticks &&
+        current.idle_ticks >= previous->idle_ticks) {
+      const auto total_delta = current.total_ticks - previous->total_ticks;
+      const auto idle_delta = current.idle_ticks - previous->idle_ticks;
+      if (idle_delta <= total_delta) {
+        usage.usage_percent =
+            100.0 * static_cast<double>(total_delta - idle_delta) /
+            static_cast<double>(total_delta);
+        usage.valid = std::isfinite(usage.usage_percent);
+        if (!usage.valid) usage.usage_percent = 0.0;
+        else usage.usage_percent = std::clamp(usage.usage_percent, 0.0, 100.0);
+      }
+    }
+    usages.push_back(usage);
+  }
+  previous_.assign(counters.begin(), counters.end());
+  return usages;
+}
+
 double network_rate_axis_max(std::span<const GraphSample> receive,
                              std::span<const GraphSample> transmit) noexcept {
   double observed_max = 0.0;
