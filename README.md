@@ -19,8 +19,8 @@ interface manually overrides that automatic choice.
 
 Sampling runs once per second on a worker; immutable results are delivered to
 the Toolkit owner thread. Native histories retain at most five minutes and 300
-samples per metric. The first release is read-only and needs no elevated
-permissions.
+samples per metric. Network charts display the trailing 90 seconds. The first
+release is read-only and needs no elevated permissions.
 
 Run from the desktop workspace with:
 

@@ -45,11 +45,11 @@
        "Memory usage percentage for the last five minutes. Use arrow keys to "
        "inspect samples."),
     N_("Accessible graph description",
-       "Network download rate for the selected interface over the last five "
-       "minutes. Use arrow keys to inspect samples."),
+       "Network download rate for the selected interface over the last 90 "
+       "seconds. Use arrow keys to inspect samples."),
     N_("Accessible graph description",
-       "Network upload rate for the selected interface over the last five "
-       "minutes. Use arrow keys to inspect samples."),
+       "Network upload rate for the selected interface over the last 90 "
+       "seconds. Use arrow keys to inspect samples."),
     N_("System monitor network interface label", "Network interface"),
     N_("System monitor network interface placeholder", "Automatic"),
     N_("System monitor network interface option", "Automatic"),

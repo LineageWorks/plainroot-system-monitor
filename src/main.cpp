@@ -51,6 +51,18 @@ constexpr char kCpuSource[] = "monitor.cpu.percent";
 constexpr char kMemorySource[] = "monitor.memory.percent";
 constexpr char kReceiveSource[] = "monitor.network.receive_rate";
 constexpr char kTransmitSource[] = "monitor.network.transmit_rate";
+constexpr double kNetworkGraphWindowSeconds = 90.0;
+
+std::vector<plainroot::system_monitor::GraphSample> network_graph_window(
+    std::vector<plainroot::system_monitor::GraphSample> samples) {
+  const auto first_visible = std::lower_bound(
+      samples.begin(), samples.end(), -kNetworkGraphWindowSeconds,
+      [](const auto &sample, double minimum_x) { return sample.x < minimum_x; });
+  auto retained_begin = first_visible;
+  if (retained_begin != samples.begin()) --retained_begin;
+  samples.erase(samples.begin(), retained_begin);
+  return samples;
+}
 
 std::string localized(std::string_view context, std::string_view message) {
   const std::string context_copy(context);
@@ -669,12 +681,12 @@ bool create_graph_pages(MonitorApp &app) {
       tr("Accessible graph name", "Network upload rate history");
   const std::string download_description = tr(
       "Accessible graph description",
-      "Network download rate for the selected interface over the last five "
-      "minutes. Use arrow keys to inspect samples.");
+      "Network download rate for the selected interface over the last 90 "
+      "seconds. Use arrow keys to inspect samples.");
   const std::string upload_description = tr(
       "Accessible graph description",
-      "Network upload rate for the selected interface over the last five "
-      "minutes. Use arrow keys to inspect samples.");
+      "Network upload rate for the selected interface over the last 90 "
+      "seconds. Use arrow keys to inspect samples.");
   auto init_panel = [&](std::size_t index, MetricKind kind,
                         const std::filesystem::path &spec,
                         const std::string &title, const std::string &name,
@@ -1122,8 +1134,10 @@ bool MonitorApp::update_graphs() {
   };
   const auto cpu_values = cpu_history.graph_samples();
   const auto memory_values = memory_history.graph_samples();
-  const auto receive_values = receive_history.graph_samples();
-  const auto transmit_values = transmit_history.graph_samples();
+  const auto receive_values =
+      network_graph_window(receive_history.graph_samples());
+  const auto transmit_values =
+      network_graph_window(transmit_history.graph_samples());
   const auto cpu = to_graph_samples(cpu_values);
   const auto memory = to_graph_samples(memory_values);
   const auto receive = to_graph_samples(receive_values);

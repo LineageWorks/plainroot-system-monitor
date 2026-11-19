@@ -2,7 +2,7 @@ return {
   version = 1,
   chart = "cartesian",
   axes = {
-    x = { scale = "linear", min = -300, max = 0 },
+    x = { scale = "linear", min = -90, max = 0 },
     y = { scale = "linear", min = 0, max = 1000 },
   },
   layers = {
