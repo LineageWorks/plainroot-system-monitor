@@ -86,7 +86,7 @@ double network_rate_axis_max(std::span<const GraphSample> receive,
   const auto include = [&observed_max](std::span<const GraphSample> samples) {
     for (const auto &sample : samples) {
       if (sample.valid != 0 && std::isfinite(sample.x) &&
-          sample.x >= -kNetworkRateScaleWindowSeconds &&
+          sample.x >= -kNetworkGraphWindowSeconds &&
           sample.x <= 0.0 && std::isfinite(sample.y) &&
           sample.y > observed_max)
         observed_max = sample.y;
@@ -95,19 +95,11 @@ double network_rate_axis_max(std::span<const GraphSample> receive,
   include(receive);
   include(transmit);
 
-  const double target = std::max(observed_max, kNetworkRateAxisMinimum);
-  const double magnitude = std::pow(10.0, std::floor(std::log10(target)));
-  if (!std::isfinite(magnitude) || magnitude <= 0.0)
-    return std::numeric_limits<double>::max();
-  const double normalized = target / magnitude;
-  const double nice_factor = normalized <= 1.0   ? 1.0
-                             : normalized <= 2.0 ? 2.0
-                             : normalized <= 5.0 ? 5.0
-                                                 : 10.0;
-  const double result = nice_factor * magnitude;
-  return std::isfinite(result) && result > 0.0
-             ? result
-             : std::numeric_limits<double>::max();
+  constexpr double headroom = 1.05;
+  const double maximum = std::numeric_limits<double>::max();
+  const double padded_max =
+      observed_max > maximum / headroom ? maximum : observed_max * headroom;
+  return std::max(padded_max, kNetworkRateAxisMinimum);
 }
 
 std::optional<NetworkRates> calculate_network_rates(

@@ -51,12 +51,12 @@ constexpr char kCpuSource[] = "monitor.cpu.percent";
 constexpr char kMemorySource[] = "monitor.memory.percent";
 constexpr char kReceiveSource[] = "monitor.network.receive_rate";
 constexpr char kTransmitSource[] = "monitor.network.transmit_rate";
-constexpr double kNetworkGraphWindowSeconds = 90.0;
 
 std::vector<plainroot::system_monitor::GraphSample> network_graph_window(
     std::vector<plainroot::system_monitor::GraphSample> samples) {
   const auto first_visible = std::lower_bound(
-      samples.begin(), samples.end(), -kNetworkGraphWindowSeconds,
+      samples.begin(), samples.end(),
+      -plainroot::system_monitor::kNetworkGraphWindowSeconds,
       [](const auto &sample, double minimum_x) { return sample.x < minimum_x; });
   auto retained_begin = first_visible;
   if (retained_begin != samples.begin()) --retained_begin;

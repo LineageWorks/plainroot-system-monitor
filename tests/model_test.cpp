@@ -71,20 +71,20 @@ bool test_network_rate_axis_tracks_visible_traffic() {
   auto transmit_samples = transmit.graph_samples();
   const double expanded =
       network_rate_axis_max(receive_samples, transmit_samples);
-  if (!check(expanded == 5'000'000.0,
-             "expands the range for a burst in recent traffic"))
+  if (!check(expanded == 2'415'000.0,
+             "sets the range 5% above the visible traffic peak"))
     return false;
 
-  if (!receive.append(start + 16 * 1'000'000'000ULL, 1000.0) ||
-      !transmit.append(start + 16 * 1'000'000'000ULL, 500.0))
-    return check(false, "accepts the next slow traffic sample");
+  if (!receive.append(start + 91 * 1'000'000'000ULL, 1000.0) ||
+      !transmit.append(start + 91 * 1'000'000'000ULL, 500.0))
+    return check(false, "accepts traffic after the old peak leaves the view");
   receive_samples = receive.graph_samples();
   transmit_samples = transmit.graph_samples();
   const double contracted =
       network_rate_axis_max(receive_samples, transmit_samples);
-  if (!check(contracted == 2000.0,
-             "contracts after the burst leaves the recent scale window") ||
-      !check(receive_samples.front().x == -16.0,
+  if (!check(contracted == 1260.0,
+             "contracts 5% above the new visible peak") ||
+      !check(receive_samples.front().x == -91.0,
              "retains older burst samples in the five-minute graph history"))
     return false;
 
