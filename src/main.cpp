@@ -1128,9 +1128,10 @@ bool MonitorApp::update_graphs() {
   const auto memory = to_graph_samples(memory_values);
   const auto receive = to_graph_samples(receive_values);
   const auto transmit = to_graph_samples(transmit_values);
-  const auto network_axis_max =
-      plainroot::system_monitor::network_rate_axis_max(receive_values,
-                                                       transmit_values);
+  const auto receive_axis_max =
+      plainroot::system_monitor::network_rate_axis_max(receive_values, {});
+  const auto transmit_axis_max =
+      plainroot::system_monitor::network_rate_axis_max({}, transmit_values);
   bool success = true;
   auto replace_source =
       [&](GraphPanel &panel, const char *source,
@@ -1160,9 +1161,12 @@ bool MonitorApp::update_graphs() {
                                 ? receive
                                 : transmit;
       replace_source(panel, panel.source, samples);
+      const auto axis_max = panel.kind == MetricKind::network_download
+                                ? receive_axis_max
+                                : transmit_axis_max;
       std::array<char, 256> axis_error{};
       if (plainroot_graph_lua_document_set_axis_domain_v1(
-              panel.document, 1, 0.0, network_axis_max, axis_error.data(),
+              panel.document, 1, 0.0, axis_max, axis_error.data(),
               axis_error.size()) != PLAINROOT_GRAPH_LUA_RESULT_OK) {
         success = false;
         if (axis_error[0] != '\0')

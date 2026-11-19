@@ -8,7 +8,8 @@ return {
   layers = {
     {
       id = "network-upload",
-      type = "line",
+      type = "area",
+      baseline = 0,
       data_source = "monitor.network.transmit_rate",
       action_id = "monitor.network.transmit.selected",
     },

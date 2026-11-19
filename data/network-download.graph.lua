@@ -8,7 +8,8 @@ return {
   layers = {
     {
       id = "network-download",
-      type = "line",
+      type = "area",
+      baseline = 0,
       data_source = "monitor.network.receive_rate",
       action_id = "monitor.network.receive.selected",
     },
