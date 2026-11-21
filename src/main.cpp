@@ -52,6 +52,7 @@ constexpr char kSelectedInterfaceKeyName[] = "monitor.selected_interface";
 constexpr char kCpuSource[] = "monitor.cpu.percent";
 constexpr char kCpuCoreSource[] = "monitor.cpu.core.usage";
 constexpr char kMemorySource[] = "monitor.memory.percent";
+constexpr char kSwapSource[] = "monitor.swap.percent";
 constexpr char kReceiveSource[] = "monitor.network.receive_rate";
 constexpr char kTransmitSource[] = "monitor.network.transmit_rate";
 
@@ -281,7 +282,14 @@ std::filesystem::path data_directory() {
   return source;
 }
 
-enum class MetricKind { cpu, cpu_core, memory, network_download, network_upload };
+enum class MetricKind {
+  cpu,
+  cpu_core,
+  memory,
+  swap_memory,
+  network_download,
+  network_upload
+};
 
 bool is_network_metric(MetricKind kind) noexcept {
   return kind == MetricKind::network_download ||
@@ -305,7 +313,7 @@ struct GraphPanel {
 };
 
 struct UpdateTask {
-  plainroot_system_info_snapshot_v1 system{};
+  plainroot_system_info_snapshot_v2 system{};
   uint64_t cpu_cores_timestamp_ns = 0;
   bool cpu_cores_available = false;
   std::vector<CpuCoreUsage> cpu_cores;
@@ -337,15 +345,17 @@ struct MonitorApp {
   std::filesystem::path data_dir;
   std::string language = "en";
   uint32_t text_direction = PLAINROOT_UI_TEXT_LTR;
-  std::array<GraphPanel, 6> panels{};
+  std::array<GraphPanel, 7> panels{};
   plainroot_ui_widget *cpu_core_grid = nullptr;
   std::map<uint32_t, std::unique_ptr<CpuCoreGraph>> cpu_core_graphs;
   std::vector<NetworkInterface> interfaces;
   std::vector<plainroot_ui_widget *> interface_options;
   History cpu_history;
   History memory_history;
+  History swap_history;
   History receive_history;
   History transmit_history;
+  bool swap_graph_active = false;
   plainroot::system_monitor::WorkerWake worker_wake;
   std::jthread worker;
 
@@ -445,6 +455,7 @@ std::string selection_summary(const GraphPanel &panel, double x, double y) {
     break;
   }
   case MetricKind::memory:
+  case MetricKind::swap_memory:
     metric = value + "%";
     break;
   case MetricKind::network_download:
@@ -701,10 +712,14 @@ bool create_graph_pages(MonitorApp &app) {
   const std::string cpu_title = tr("System monitor graph title", "CPU usage");
   const std::string memory_title =
       tr("System monitor graph title", "Memory used");
+  const std::string swap_title =
+      tr("System monitor graph title", "Swap used");
   const std::string cpu_name =
       tr("Accessible graph name", "CPU utilization history");
   const std::string memory_name =
       tr("Accessible graph name", "Memory utilization history");
+  const std::string swap_name =
+      tr("Accessible graph name", "Swap utilization history");
   const std::string cpu_description =
       tr("Accessible graph description",
          "CPU usage percentage for the last five minutes. Use arrow keys to "
@@ -712,6 +727,10 @@ bool create_graph_pages(MonitorApp &app) {
   const std::string memory_description =
       tr("Accessible graph description",
          "Memory usage percentage for the last five minutes. Use arrow keys to "
+         "inspect samples.");
+  const std::string swap_description =
+      tr("Accessible graph description",
+         "Swap usage percentage for the last five minutes. Use arrow keys to "
          "inspect samples.");
   const std::string download_title =
       tr("System monitor graph title", "Download rate");
@@ -756,6 +775,8 @@ bool create_graph_pages(MonitorApp &app) {
   init_panel(5, MetricKind::network_upload,
              app.data_dir / "network-upload.graph.lua", upload_title,
              upload_name, upload_description, kTransmitSource);
+  init_panel(6, MetricKind::swap_memory, app.data_dir / "swap.graph.lua",
+             swap_title, swap_name, swap_description, kSwapSource);
   if (!load_graph_panel(app, app.panels[0], slot(0, "overview_cpu_graph")) ||
       !load_graph_panel(app, app.panels[1],
                         slot(0, "overview_memory_graph")) ||
@@ -765,7 +786,10 @@ bool create_graph_pages(MonitorApp &app) {
       !load_graph_panel(app, app.panels[4],
                         slot(3, "network_download_graph")) ||
       !load_graph_panel(app, app.panels[5],
-                        slot(3, "network_upload_graph")))
+                        slot(3, "network_upload_graph")) ||
+      !load_graph_panel(app, app.panels[6], slot(2, "swap_graph")) ||
+      plainroot_ui_widget_set_visible_v1(app.panels[6].card, 0) !=
+          PLAINROOT_UI_RESULT_OK)
     return false;
 
   plainroot_toolkit_lua_navigation_manifest_v1 navigation{};
@@ -1032,7 +1056,7 @@ void MonitorApp::sample_loop(std::stop_token token) {
         was_paused = false;
       }
       std::string sample_error;
-      const auto system = sampler.sample(&sample_error);
+      const auto system = sampler.sample_v2(&sample_error);
       auto network = plainroot::system_info::sample_network(&sample_error);
       auto cpu_cores = plainroot::system_info::sample_cpu_cores(&sample_error);
       if (!system && !network && !cpu_cores) {
@@ -1240,12 +1264,14 @@ bool MonitorApp::update_graphs() {
   };
   const auto cpu_values = cpu_history.graph_samples();
   const auto memory_values = memory_history.graph_samples();
+  const auto swap_values = swap_history.graph_samples();
   const auto receive_values =
       network_graph_window(receive_history.graph_samples());
   const auto transmit_values =
       network_graph_window(transmit_history.graph_samples());
   const auto cpu = to_graph_samples(cpu_values);
   const auto memory = to_graph_samples(memory_values);
+  const auto swap = to_graph_samples(swap_values);
   const auto receive = to_graph_samples(receive_values);
   const auto transmit = to_graph_samples(transmit_values);
   const auto receive_axis_max =
@@ -1276,6 +1302,8 @@ bool MonitorApp::update_graphs() {
       replace_source(panel, panel.source, cpu);
     else if (panel.kind == MetricKind::memory)
       replace_source(panel, panel.source, memory);
+    else if (panel.kind == MetricKind::swap_memory)
+      replace_source(panel, panel.source, swap);
     else if (is_network_metric(panel.kind)) {
       const auto &samples = panel.kind == MetricKind::network_download
                                 ? receive
@@ -1333,6 +1361,24 @@ void MonitorApp::apply_update(UpdateTask &update) {
         100.0 * static_cast<double>(update.system.memory_used_bytes) /
         static_cast<double>(update.system.memory_total_bytes);
     (void)memory_history.append(timestamp, std::clamp(percent, 0.0, 100.0));
+  }
+
+  const bool swap_available =
+      (update.system.valid_fields & PLAINROOT_SYSTEM_INFO_SWAP_VALID) != 0 &&
+      update.system.swap_total_bytes != 0;
+  if (swap_available) {
+    const double percent =
+        100.0 * static_cast<double>(update.system.swap_used_bytes) /
+        static_cast<double>(update.system.swap_total_bytes);
+    (void)swap_history.append(timestamp, std::clamp(percent, 0.0, 100.0));
+  } else {
+    swap_history.clear();
+  }
+  if (panels[6].card != nullptr && swap_graph_active != swap_available) {
+    const auto result = plainroot_ui_widget_set_visible_v1(
+        panels[6].card, swap_available ? 1U : 0U);
+    if (result == PLAINROOT_UI_RESULT_OK)
+      swap_graph_active = swap_available;
   }
 
   if (update.cpu_cores_available) {

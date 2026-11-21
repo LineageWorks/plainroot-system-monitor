@@ -92,6 +92,7 @@ return {
                 typography = "body_small",
               },
               { type = "slot", id = "memory_graph" },
+              { type = "slot", id = "swap_graph" },
             },
           },
         },

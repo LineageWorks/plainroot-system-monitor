@@ -32,6 +32,7 @@
     N_("System monitor navigation destination", "Network"),
     N_("System monitor graph title", "CPU usage"),
     N_("System monitor graph title", "Memory used"),
+    N_("System monitor graph title", "Swap used"),
     N_("System monitor graph title", "Download rate"),
     N_("System monitor graph title", "Upload rate"),
     N_("System monitor CPU core title", "Core %1"),
@@ -41,6 +42,7 @@
     N_("Accessible graph name", "CPU utilization history"),
     N_("Accessible graph name", "CPU core %1 utilization history"),
     N_("Accessible graph name", "Memory utilization history"),
+    N_("Accessible graph name", "Swap utilization history"),
     N_("Accessible graph name", "Network download rate history"),
     N_("Accessible graph name", "Network upload rate history"),
     N_("Accessible graph description",
@@ -51,6 +53,9 @@
        "keys to inspect samples."),
     N_("Accessible graph description",
        "Memory usage percentage for the last five minutes. Use arrow keys to "
+       "inspect samples."),
+    N_("Accessible graph description",
+       "Swap usage percentage for the last five minutes. Use arrow keys to "
        "inspect samples."),
     N_("Accessible graph description",
        "Network download rate for the selected interface over the last 90 "
