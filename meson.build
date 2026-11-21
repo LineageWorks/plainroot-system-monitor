@@ -17,6 +17,7 @@ toolkit_lua_dep = dependency('plainroot-toolkit-lua', version: '>= 0.9.0')
 graph_view_dep = dependency('plainroot-toolkit-graph-view', version: '>= 0.1.0')
 graph_lua_dep = dependency('plainroot-graph-lua', version: '>= 0.1.0')
 system_info_dep = dependency('plainroot-system-info', version: '>= 0.1.0')
+storage_dep = dependency('plainroot-storage', version: '>= 0.1.0')
 state_dep = dependency('plainroot-state', version: '>= 0.1.0')
 i18n_dep = dependency('plainroot-i18n', version: '>= 0.1.0')
 ui_dep = dependency('plainroot-ui', version: '>= 0.1.0')
@@ -39,7 +40,7 @@ monitor_app = executable(
   'src/translation_strings.cpp',
   dependencies: [toolkit_dep, toolkit_lua_dep, graph_view_dep, graph_lua_dep,
                  system_info_dep, state_dep, i18n_dep, ui_dep, render_dep,
-                 threads_dep],
+                 storage_dep, threads_dep],
   cpp_args: monitor_cpp_args,
   install: true,
 )
@@ -52,6 +53,7 @@ install_data(
   'data/memory.ui.lua',
   'data/network.ui.lua',
   'data/processes.ui.lua',
+  'data/storage.ui.lua',
   'data/cpu.graph.lua',
   'data/memory.graph.lua',
   'data/memory-composition.graph.lua',

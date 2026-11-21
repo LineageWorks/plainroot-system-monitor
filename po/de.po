@@ -289,3 +289,107 @@ msgstr "Keine Prozesse gefunden."
 msgctxt "System monitor process status"
 msgid "Unable to refresh the process list."
 msgstr "Die Prozessliste kann nicht aktualisiert werden."
+
+msgctxt "System monitor view heading"
+msgid "Storage"
+msgstr "Speicher"
+
+msgctxt "System monitor page description"
+msgid "Drives, filesystems, and mount points."
+msgstr "Laufwerke, Dateisysteme und Einhängepunkte."
+
+msgctxt "System monitor navigation destination"
+msgid "Storage"
+msgstr "Speicher"
+
+msgctxt "System monitor storage table column"
+msgid "Device"
+msgstr "Gerät"
+
+msgctxt "System monitor storage table column"
+msgid "Drive"
+msgstr "Laufwerk"
+
+msgctxt "System monitor storage table column"
+msgid "Filesystem"
+msgstr "Dateisystem"
+
+msgctxt "System monitor storage table column"
+msgid "Size"
+msgstr "Größe"
+
+msgctxt "System monitor storage table column"
+msgid "Mount point"
+msgstr "Einhängepunkt"
+
+msgctxt "System monitor storage table column"
+msgid "Access"
+msgstr "Zugriff"
+
+msgctxt "System monitor storage table"
+msgid "Storage devices and mount points"
+msgstr "Speichergeräte und Einhängepunkte"
+
+msgctxt "System monitor storage status"
+msgid "Scanning devices and mount points…"
+msgstr "Geräte und Einhängepunkte werden gesucht…"
+
+msgctxt "System monitor storage status"
+msgid "Storage data is unavailable."
+msgstr "Speicherdaten sind nicht verfügbar."
+
+msgctxt "System monitor storage status"
+msgid "Unable to refresh the storage list."
+msgstr "Die Speicherliste kann nicht aktualisiert werden."
+
+msgctxt "System monitor storage status"
+msgid "The catalog is incomplete; %1 warnings were reported."
+msgstr "Der Katalog ist unvollständig; es wurden %1 Warnungen gemeldet."
+
+msgctxt "System monitor storage status"
+msgid "No drives or mounted devices found."
+msgstr "Keine Laufwerke oder eingehängten Geräte gefunden."
+
+msgctxt "System monitor storage summary"
+msgid "Drives: %1 · devices: %2 · mount points: %3"
+msgstr "Laufwerke: %1 · Geräte: %2 · Einhängepunkte: %3"
+
+msgctxt "System monitor storage value"
+msgid "—"
+msgstr "—"
+
+msgctxt "System monitor storage value"
+msgid "Unknown"
+msgstr "Unbekannt"
+
+msgctxt "System monitor storage value"
+msgid "No filesystem"
+msgstr "Kein Dateisystem"
+
+msgctxt "System monitor storage value"
+msgid "Unknown device"
+msgstr "Unbekanntes Gerät"
+
+msgctxt "System monitor storage value"
+msgid "Not mounted"
+msgstr "Nicht eingehängt"
+
+msgctxt "System monitor storage value"
+msgid "Network"
+msgstr "Netzwerk"
+
+msgctxt "System monitor storage value"
+msgid "Network share"
+msgstr "Netzwerkfreigabe"
+
+msgctxt "System monitor storage access"
+msgid "Read-only"
+msgstr "Schreibgeschützt"
+
+msgctxt "System monitor storage access"
+msgid "Read-write"
+msgstr "Lesen und schreiben"
+
+msgctxt "System monitor storage access"
+msgid "%1 · removable"
+msgstr "%1 · Wechselmedium"

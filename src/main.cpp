@@ -7,6 +7,7 @@
 #include <plainroot/i18n/i18n.h>
 #include <plainroot/render/text.h>
 #include <plainroot/state/state.h>
+#include <plainroot/storage/storage.h>
 #include <plainroot/system_info/system_info.hpp>
 #include <plainroot/toolkit/toolkit.h>
 #include <plainroot/toolkit_graph/graph_view.h>
@@ -342,6 +343,25 @@ struct UpdateTask {
   std::vector<ProcessUsage> processes;
 };
 
+struct StorageViewRow {
+  std::string device;
+  std::string drive;
+  std::string filesystem;
+  std::string size;
+  std::string mount_point;
+  std::string access;
+};
+
+struct StorageViewSnapshot {
+  bool available = true;
+  bool partial = false;
+  uint32_t warning_count = 0;
+  std::size_t drive_count = 0;
+  std::size_t device_count = 0;
+  std::size_t mount_count = 0;
+  std::vector<StorageViewRow> rows;
+};
+
 struct CpuCoreGraph {
   History history;
   GraphPanel panel;
@@ -355,13 +375,15 @@ struct MonitorApp {
   plainroot_toolkit_window *window = nullptr;
   plainroot_toolkit_navigation_host *navigation_host = nullptr;
   plainroot::system_monitor::ApplicationManifest manifest;
-  std::array<plainroot_toolkit_lua_view *, 5> lua_views{};
+  std::array<plainroot_toolkit_lua_view *, 6> lua_views{};
+  plainroot_storage_catalog *storage_catalog = nullptr;
   plainroot_state_store *state_store = nullptr;
   plainroot_state_key_v1 paused_key{};
   plainroot_state_key_v1 interface_key{};
   plainroot_render_text_context *graph_text = nullptr;
   plainroot_ui_widget *interface_dropdown = nullptr;
   plainroot_ui_widget *process_table = nullptr;
+  plainroot_ui_widget *storage_table = nullptr;
   std::vector<ProcessUsage> process_rows;
   std::size_t process_count = 0;
   uint64_t process_memory_total_bytes = 0;
@@ -391,6 +413,10 @@ struct MonitorApp {
 
   ~MonitorApp() {
     stop_worker();
+    if (storage_catalog != nullptr) {
+      (void)plainroot_storage_catalog_release_v1(storage_catalog);
+      storage_catalog = nullptr;
+    }
     if (context != nullptr)
       (void)plainroot_ui_context_dismiss_modal_v1(context);
     for (auto &panel : panels) {
@@ -466,6 +492,7 @@ struct MonitorApp {
   void apply_update(UpdateTask &update);
   void update_summaries(const UpdateTask &update);
   void update_process_table(const UpdateTask &update);
+  void apply_storage_update(const StorageViewSnapshot &update);
   void refresh_process_table();
   bool update_graphs();
   void rebuild_interface_options();
@@ -733,6 +760,271 @@ bool create_process_table(MonitorApp &app, plainroot_ui_widget *parent) {
          add_child(parent, vertical_viewport);
 }
 
+std::string storage_bytes_for_display(plainroot_storage_bytes_v1 bytes) {
+  if (bytes.data == nullptr || bytes.size == 0) return {};
+  return plainroot::system_monitor::interface_name_for_display(
+      std::string_view(bytes.data, bytes.size));
+}
+
+std::string storage_id(plainroot_storage_bytes_v1 bytes) {
+  if (bytes.data == nullptr || bytes.size == 0) return {};
+  return std::string(bytes.data, bytes.size);
+}
+
+std::string storage_access_label(bool read_only, bool removable,
+                                bool mounted = true) {
+  std::string result = localized(
+      mounted ? "System monitor storage access" : "System monitor storage value",
+      mounted ? (read_only ? "Read-only" : "Read-write") : "—");
+  if (removable) {
+    result = replace_first(
+        localized("System monitor storage access", "%1 · removable"), "%1",
+        result);
+  }
+  return result;
+}
+
+bool copy_storage_snapshot(const plainroot_storage_snapshot* snapshot,
+                           StorageViewSnapshot* output) {
+  if (snapshot == nullptr || output == nullptr) return false;
+  try {
+    StorageViewSnapshot copied;
+    plainroot_storage_snapshot_info_v1 info{};
+    info.struct_size = sizeof(info);
+    if (plainroot_storage_snapshot_get_info_v1(snapshot, &info) !=
+        PLAINROOT_STORAGE_OK)
+      return false;
+    copied.partial =
+        (info.flags & PLAINROOT_STORAGE_SNAPSHOT_PARTIAL) != 0;
+    copied.warning_count = info.warning_count;
+    copied.drive_count =
+        plainroot_storage_snapshot_drive_count_v1(snapshot);
+    copied.device_count =
+        plainroot_storage_snapshot_block_device_count_v1(snapshot);
+
+    struct DriveEntry {
+      std::string id;
+      std::string name;
+      uint32_t flags = 0;
+    };
+    struct BlockEntry {
+      plainroot_storage_block_device_v1 value{};
+      std::string id;
+      std::string drive_id;
+    };
+    struct VolumeEntry {
+      std::string block_device_id;
+      std::string filesystem;
+      std::string label;
+    };
+    struct MountEntry {
+      plainroot_storage_mount_v1 value{};
+    };
+
+    std::vector<DriveEntry> drives;
+    const auto drive_count = copied.drive_count;
+    drives.reserve(drive_count);
+    for (std::size_t index = 0; index < drive_count; ++index) {
+      plainroot_storage_drive_v1 drive{};
+      drive.struct_size = sizeof(drive);
+      if (plainroot_storage_snapshot_get_drive_v1(snapshot, index, &drive) !=
+          PLAINROOT_STORAGE_OK)
+        return false;
+      std::string name = storage_bytes_for_display(drive.vendor);
+      const auto model = storage_bytes_for_display(drive.model);
+      if (!model.empty()) {
+        if (!name.empty()) name += ' ';
+        name += model;
+      }
+      drives.push_back({storage_id(drive.id), std::move(name), drive.flags});
+    }
+
+    std::vector<BlockEntry> blocks;
+    blocks.reserve(copied.device_count);
+    for (std::size_t index = 0; index < copied.device_count; ++index) {
+      BlockEntry block;
+      block.value.struct_size = sizeof(block.value);
+      if (plainroot_storage_snapshot_get_block_device_v1(
+              snapshot, index, &block.value) != PLAINROOT_STORAGE_OK)
+        return false;
+      block.id = storage_id(block.value.id);
+      block.drive_id = storage_id(block.value.drive_id);
+      blocks.push_back(std::move(block));
+    }
+
+    std::vector<VolumeEntry> volumes;
+    const auto volume_count =
+        plainroot_storage_snapshot_volume_count_v1(snapshot);
+    volumes.reserve(volume_count);
+    for (std::size_t index = 0; index < volume_count; ++index) {
+      plainroot_storage_volume_v1 volume{};
+      volume.struct_size = sizeof(volume);
+      if (plainroot_storage_snapshot_get_volume_v1(snapshot, index, &volume) !=
+          PLAINROOT_STORAGE_OK)
+        return false;
+      volumes.push_back({storage_id(volume.block_device_id),
+                         storage_bytes_for_display(volume.filesystem_type),
+                         storage_bytes_for_display(volume.label)});
+    }
+
+    std::vector<MountEntry> mounts;
+    const auto total_mounts =
+        plainroot_storage_snapshot_mount_count_v1(snapshot);
+    mounts.reserve(total_mounts);
+    for (std::size_t index = 0; index < total_mounts; ++index) {
+      MountEntry mount;
+      mount.value.struct_size = sizeof(mount.value);
+      if (plainroot_storage_snapshot_get_mount_v1(snapshot, index,
+                                                  &mount.value) !=
+          PLAINROOT_STORAGE_OK)
+        return false;
+      if ((mount.value.flags & (PLAINROOT_STORAGE_MOUNT_BLOCK_BACKED |
+                                PLAINROOT_STORAGE_MOUNT_NETWORK)) == 0)
+        continue;
+      mounts.push_back(std::move(mount));
+    }
+    copied.mount_count = mounts.size();
+
+    const auto drive_for_id = [&drives](std::string_view id)
+        -> const DriveEntry* {
+      const auto found = std::find_if(
+          drives.begin(), drives.end(), [id](const auto& drive) {
+            return !id.empty() && drive.id == id;
+          });
+      return found == drives.end() ? nullptr : &*found;
+    };
+    const auto volume_for_block = [&volumes](std::string_view id)
+        -> const VolumeEntry* {
+      const auto found = std::find_if(
+          volumes.begin(), volumes.end(), [id](const auto& volume) {
+            return !id.empty() && volume.block_device_id == id;
+          });
+      return found == volumes.end() ? nullptr : &*found;
+    };
+    const auto filesystem_for = [](std::string type, std::string label) {
+      if (type.empty()) type = localized("System monitor storage value", "—");
+      if (!label.empty()) type += " · " + label;
+      return type;
+    };
+
+    copied.rows.reserve(blocks.size() + mounts.size());
+    for (const auto& block : blocks) {
+      const auto* drive = drive_for_id(block.drive_id);
+      std::string drive_name = drive == nullptr ? std::string{} : drive->name;
+      const bool removable =
+          (block.value.flags & PLAINROOT_STORAGE_BLOCK_REMOVABLE) != 0 ||
+          (drive != nullptr &&
+           (drive->flags & PLAINROOT_STORAGE_DRIVE_REMOVABLE) != 0);
+      if (drive_name.empty())
+        drive_name = localized("System monitor storage value", "—");
+
+      const auto* volume = volume_for_block(block.id);
+      std::string filesystem = volume == nullptr ? std::string{}
+                                                 : volume->filesystem;
+      const std::string label = volume == nullptr ? std::string{}
+                                                  : volume->label;
+      if (filesystem.empty()) {
+        filesystem = localized(
+            "System monitor storage value",
+            (block.value.flags &
+             PLAINROOT_STORAGE_BLOCK_FILESYSTEM_METADATA_UNAVAILABLE) != 0
+                ? "Unknown"
+                : "No filesystem");
+      }
+      filesystem = filesystem_for(std::move(filesystem), label);
+
+      std::vector<const plainroot_storage_mount_v1*> block_mounts;
+      for (const auto& mount : mounts) {
+        if ((mount.value.flags & PLAINROOT_STORAGE_MOUNT_BLOCK_BACKED) != 0 &&
+            mount.value.device_major == block.value.device_major &&
+            mount.value.device_minor == block.value.device_minor)
+          block_mounts.push_back(&mount.value);
+      }
+      const auto device = storage_bytes_for_display(block.value.device_node);
+      const auto display_device =
+          device.empty()
+              ? localized("System monitor storage value", "Unknown device")
+              : device;
+      const auto size = format_bytes(static_cast<double>(block.value.size_bytes));
+      const bool block_read_only =
+          (block.value.flags & PLAINROOT_STORAGE_BLOCK_READ_ONLY) != 0;
+      if (block_mounts.empty()) {
+        copied.rows.push_back(
+            {display_device, drive_name, filesystem, size,
+             localized("System monitor storage value", "Not mounted"),
+             storage_access_label(block_read_only, removable, false)});
+      } else {
+        for (const auto* mount : block_mounts) {
+          auto mount_filesystem = storage_bytes_for_display(
+              mount->filesystem_type);
+          if (mount_filesystem.empty()) mount_filesystem = filesystem;
+          const bool read_only =
+              (mount->flags & PLAINROOT_STORAGE_MOUNT_READ_ONLY) != 0 ||
+              block_read_only;
+          copied.rows.push_back(
+              {display_device, drive_name,
+               filesystem_for(std::move(mount_filesystem), label), size,
+               storage_bytes_for_display(mount->target),
+               storage_access_label(read_only, removable)});
+        }
+      }
+    }
+
+    const auto network_label =
+        localized("System monitor storage value", "Network");
+    const auto network_share_label =
+        localized("System monitor storage value", "Network share");
+    for (const auto& mount : mounts) {
+      if ((mount.value.flags & PLAINROOT_STORAGE_MOUNT_NETWORK) == 0) continue;
+      const bool read_only =
+          (mount.value.flags & PLAINROOT_STORAGE_MOUNT_READ_ONLY) != 0;
+      copied.rows.push_back(
+          {network_label, network_share_label,
+           storage_bytes_for_display(mount.value.filesystem_type),
+           localized("System monitor storage value", "—"),
+           storage_bytes_for_display(mount.value.target),
+           storage_access_label(read_only, false)});
+    }
+    *output = std::move(copied);
+    return true;
+  } catch (...) {
+    return false;
+  }
+}
+
+bool create_storage_table(MonitorApp& app, plainroot_ui_widget* parent) {
+  constexpr std::array<const char*, 6> column_messages{
+      "Device", "Drive", "Filesystem", "Size", "Mount point", "Access"};
+  constexpr std::array<float, 6> weights{1.0F, 1.5F, 1.2F, 0.8F, 2.0F,
+                                          1.0F};
+  std::array<std::string, column_messages.size()> headers{};
+  std::array<plainroot_ui_table_column_v1, column_messages.size()> columns{};
+  for (std::size_t index = 0; index < column_messages.size(); ++index) {
+    headers[index] = localized("System monitor storage table column",
+                               column_messages[index]);
+    columns[index].struct_size = sizeof(columns[index]);
+    columns[index].header_utf8 = headers[index].data();
+    columns[index].header_length =
+        static_cast<uint32_t>(headers[index].size());
+    columns[index].width_weight = weights[index];
+  }
+  const auto accessible_name = localized(
+      "System monitor storage table", "Storage devices and mount points");
+  app.storage_table = plainroot_ui_table_create_v1(
+      app.context, columns.data(), static_cast<uint32_t>(columns.size()),
+      accessible_name.data(), static_cast<uint32_t>(accessible_name.size()),
+      0.0F);
+  auto* vertical_viewport = plainroot_ui_vertical_scroll_area_create_v1(
+      app.context, 0.0F, 0.0F, 1.0F);
+  auto* horizontal_viewport =
+      plainroot_ui_horizontal_scroll_area_create_v1(app.context, 0.0F, 1.0F);
+  return app.storage_table != nullptr && vertical_viewport != nullptr &&
+         horizontal_viewport != nullptr &&
+         add_child(horizontal_viewport, app.storage_table) &&
+         add_child(vertical_viewport, horizontal_viewport) &&
+         add_child(parent, vertical_viewport);
+}
+
 void lua_boolean_changed(void *user_data, const char *binding,
                          uint32_t binding_length, uint32_t checked);
 
@@ -792,9 +1084,10 @@ bool create_graph_pages(MonitorApp &app) {
   auto *memory_page = make_page(app.context);
   auto *network_page = make_page(app.context);
   auto *processes_page = make_page(app.context);
+  auto *storage_page = make_page(app.context);
   if (overview_page == nullptr || cpu_page == nullptr ||
       memory_page == nullptr || network_page == nullptr ||
-      processes_page == nullptr)
+      processes_page == nullptr || storage_page == nullptr)
     return false;
 
   plainroot_toolkit_lua_view_options_v1 view_options{};
@@ -837,6 +1130,7 @@ bool create_graph_pages(MonitorApp &app) {
       !create_lua_view(2, memory_page, "memory") ||
       !create_lua_view(3, network_page, "network") ||
       !create_lua_view(4, processes_page, "processes") ||
+      !create_lua_view(5, storage_page, "storage") ||
       plainroot_toolkit_lua_view_set_boolean_changed_v1(
           app.lua_views[0], lua_boolean_changed, &app, error.data(),
           error.size()) != PLAINROOT_TOOLKIT_LUA_RESULT_OK)
@@ -949,6 +1243,7 @@ bool create_graph_pages(MonitorApp &app) {
                         slot(2, "memory_composition_graph")) ||
       !create_memory_legend(app, slot(2, "memory_composition_legend")) ||
       !create_process_table(app, slot(4, "process_table")) ||
+      !create_storage_table(app, slot(5, "storage_table")) ||
       plainroot_ui_widget_set_visible_v1(app.panels[6].card, 0) !=
           PLAINROOT_UI_RESULT_OK ||
       plainroot_ui_widget_set_visible_v1(app.panels[7].card, 0) !=
@@ -989,6 +1284,7 @@ bool create_graph_pages(MonitorApp &app) {
       {"overview", overview_page}, {"cpu", cpu_page},
       {"memory", memory_page},   {"network", network_page},
       {"processes", processes_page},
+      {"storage", storage_page},
   };
   uint32_t start_destination_id = 0;
   for (uint32_t index = 0; index < navigation.destination_count; ++index) {
@@ -1143,6 +1439,88 @@ void apply_app_update(void *data) {
     update->owner->apply_update(*update);
 }
 
+struct StorageAppUpdate {
+  MonitorApp* owner = nullptr;
+  StorageViewSnapshot snapshot;
+};
+
+void destroy_update(void* data) { delete static_cast<AppUpdate*>(data); }
+
+void apply_app_update(void* data) {
+  auto* update = static_cast<AppUpdate*>(data);
+  if (update != nullptr && update->owner != nullptr)
+    update->owner->apply_update(*update);
+}
+
+void destroy_storage_update(void* data) {
+  delete static_cast<StorageAppUpdate*>(data);
+}
+
+void apply_storage_update(void* data) {
+  auto* update = static_cast<StorageAppUpdate*>(data);
+  if (update != nullptr && update->owner != nullptr)
+    update->owner->apply_storage_update(update->snapshot);
+}
+
+void post_storage_snapshot(MonitorApp& app, uint64_t* last_revision,
+                           bool* failure_reported,
+                           std::stop_token token) {
+  if (app.storage_catalog == nullptr || last_revision == nullptr ||
+      failure_reported == nullptr)
+    return;
+  plainroot_storage_snapshot* snapshot = nullptr;
+  const auto result = plainroot_storage_catalog_get_snapshot_v1(
+      app.storage_catalog, &snapshot);
+  if (result == PLAINROOT_STORAGE_NOT_READY) return;
+
+  StorageViewSnapshot copied;
+  uint64_t revision = *last_revision;
+  if (result == PLAINROOT_STORAGE_OK && snapshot != nullptr) {
+    plainroot_storage_snapshot_info_v1 info{};
+    info.struct_size = sizeof(info);
+    if (plainroot_storage_snapshot_get_info_v1(snapshot, &info) !=
+        PLAINROOT_STORAGE_OK) {
+      plainroot_storage_snapshot_release_v1(snapshot);
+      if (*failure_reported) return;
+      copied.available = false;
+      *failure_reported = true;
+    } else {
+      revision = info.revision;
+      if (revision == *last_revision && !*failure_reported) {
+        plainroot_storage_snapshot_release_v1(snapshot);
+        *failure_reported = false;
+        return;
+      }
+      const bool copied_ok = copy_storage_snapshot(snapshot, &copied);
+      if (!copied_ok) copied.available = false;
+      plainroot_storage_snapshot_release_v1(snapshot);
+      *failure_reported = !copied_ok;
+    }
+  } else {
+    if (*failure_reported) return;
+    copied.available = false;
+    *failure_reported = true;
+  }
+
+  auto* update = new (std::nothrow) StorageAppUpdate{};
+  if (update == nullptr) return;
+  update->owner = &app;
+  update->snapshot = std::move(copied);
+  const auto post_result = plainroot_toolkit_application_post_v1(
+      app.application, apply_storage_update, update, destroy_storage_update);
+  if (post_result != PLAINROOT_TOOLKIT_RESULT_OK) {
+    delete update;
+    if (!token.stop_requested())
+      std::fprintf(stderr, "plainroot-system-monitor: %s (%u)\n",
+                   localized("System monitor error",
+                             "Unable to deliver storage information to the UI.")
+                       .c_str(),
+                   static_cast<unsigned>(post_result));
+    return;
+  }
+  *last_revision = revision;
+}
+
 void lua_boolean_changed(void *user_data, const char *binding,
                          uint32_t binding_length, uint32_t checked) {
   auto *app = static_cast<MonitorApp *>(user_data);
@@ -1196,6 +1574,8 @@ void MonitorApp::sample_loop(std::stop_token token) {
   plainroot::system_monitor::CpuCoreRateTracker cpu_core_tracker;
   plainroot::system_monitor::ProcessSampler process_sampler;
   bool was_paused = false;
+  bool storage_failure_reported = false;
+  uint64_t storage_revision = 0;
   while (!token.stop_requested()) {
     const auto observed_wake = worker_wake.generation();
     bool paused = false;
@@ -1293,12 +1673,10 @@ void MonitorApp::sample_loop(std::stop_token token) {
         }
       }
     }
-    if (paused) {
-      (void)worker_wake.wait_for_change(token, observed_wake);
-    } else {
-      (void)worker_wake.wait_for_change_for(token, observed_wake,
-                                            std::chrono::seconds(1));
-    }
+    post_storage_snapshot(*this, &storage_revision,
+                          &storage_failure_reported, token);
+    (void)worker_wake.wait_for_change_for(token, observed_wake,
+                                          std::chrono::seconds(1));
   }
 }
 
@@ -1436,6 +1814,77 @@ void MonitorApp::update_process_table(const UpdateTask &update) {
     process_data_available = false;
   }
   refresh_process_table();
+}
+
+void MonitorApp::apply_storage_update(const StorageViewSnapshot& update) {
+  if (storage_table == nullptr) return;
+  if (!update.available) {
+    (void)plainroot_ui_table_set_rows_v1(storage_table, nullptr, 0, 6);
+    set_string("storage_summary",
+               localized("System monitor storage status",
+                         "Storage data is unavailable."));
+    set_string("storage_notice", "");
+    if (window != nullptr) (void)plainroot_toolkit_window_request_redraw(window);
+    return;
+  }
+
+  if (update.rows.size() > UINT32_MAX / 6U) {
+    set_string("storage_summary",
+               localized("System monitor storage status",
+                         "Unable to refresh the storage list."));
+    return;
+  }
+  std::vector<std::string> values;
+  std::vector<plainroot_ui_table_cell_v1> cells;
+  values.reserve(update.rows.size() * 6U);
+  cells.reserve(update.rows.size() * 6U);
+  for (const auto& row : update.rows) {
+    values.push_back(row.device);
+    values.push_back(row.drive);
+    values.push_back(row.filesystem);
+    values.push_back(row.size);
+    values.push_back(row.mount_point);
+    values.push_back(row.access);
+  }
+  for (const auto& value : values) {
+    plainroot_ui_table_cell_v1 cell{};
+    cell.struct_size = sizeof(cell);
+    cell.utf8 = value.data();
+    cell.utf8_length = static_cast<uint32_t>(value.size());
+    cells.push_back(cell);
+  }
+  if (plainroot_ui_table_set_rows_v1(
+          storage_table, cells.data(), static_cast<uint32_t>(update.rows.size()),
+          6) != PLAINROOT_UI_RESULT_OK) {
+    set_string("storage_summary",
+               localized("System monitor storage status",
+                         "Unable to refresh the storage list."));
+    return;
+  }
+
+  std::string summary = localized(
+      "System monitor storage summary",
+      "Drives: %1 · devices: %2 · mount points: %3");
+  summary = replace_first(std::move(summary), "%1",
+                          format_number(update.drive_count, 0, 0));
+  summary = replace_first(std::move(summary), "%2",
+                          format_number(update.device_count, 0, 0));
+  summary = replace_first(std::move(summary), "%3",
+                          format_number(update.mount_count, 0, 0));
+  set_string("storage_summary", summary);
+
+  std::string notice;
+  if (update.partial) {
+    notice = localized("System monitor storage status",
+                       "The catalog is incomplete; %1 warnings were reported.");
+    notice = replace_first(std::move(notice), "%1",
+                           format_number(update.warning_count, 0, 0));
+  } else if (update.rows.empty()) {
+    notice = localized("System monitor storage status",
+                       "No drives or mounted devices found.");
+  }
+  set_string("storage_notice", notice);
+  if (window != nullptr) (void)plainroot_toolkit_window_request_redraw(window);
 }
 
 void MonitorApp::refresh_process_table() {
@@ -1896,6 +2345,24 @@ bool create_monitor(MonitorApp &monitor) {
           PLAINROOT_UI_RESULT_OK ||
       !create_graph_pages(monitor))
     return false;
+
+  plainroot_storage_error_v1 storage_error{};
+  storage_error.struct_size = sizeof(storage_error);
+  const auto storage_result =
+      plainroot_storage_catalog_create_v1(&monitor.storage_catalog,
+                                          &storage_error);
+  if (storage_result == PLAINROOT_STORAGE_OK) {
+    monitor.set_string(
+        "storage_summary",
+        localized("System monitor storage status",
+                  "Scanning devices and mount points…"));
+  } else {
+    monitor.storage_catalog = nullptr;
+    monitor.set_string(
+        "storage_summary",
+        localized("System monitor storage status",
+                  "Storage data is unavailable."));
+  }
 
   plainroot_toolkit_window_options_v1 window_options{};
   window_options.struct_size = sizeof(window_options);

@@ -65,6 +65,16 @@ return {
         icon = "info",
         page = "processes",
       },
+      {
+        id = 6,
+        route_id = "storage",
+        label = {
+          message = "Storage",
+          context = "System monitor navigation destination",
+        },
+        icon = "info",
+        page = "storage",
+      },
     },
   },
   root = {

@@ -15,6 +15,7 @@ return {
       memory = "memory.ui.lua",
       network = "network.ui.lua",
       processes = "processes.ui.lua",
+      storage = "storage.ui.lua",
     },
   },
   windows = {
@@ -33,6 +34,7 @@ return {
     { id = "memory", window = "main", view = "memory" },
     { id = "network", window = "main", view = "network" },
     { id = "processes", window = "main", view = "processes" },
+    { id = "storage", window = "main", view = "storage" },
   },
   models = {},
   forms = {},

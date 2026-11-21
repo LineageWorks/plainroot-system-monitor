@@ -289,3 +289,107 @@ msgstr "לא נמצאו תהליכים."
 msgctxt "System monitor process status"
 msgid "Unable to refresh the process list."
 msgstr "לא ניתן לרענן את רשימת התהליכים."
+
+msgctxt "System monitor view heading"
+msgid "Storage"
+msgstr "אחסון"
+
+msgctxt "System monitor page description"
+msgid "Drives, filesystems, and mount points."
+msgstr "כוננים, מערכות קבצים ונקודות עיגון."
+
+msgctxt "System monitor navigation destination"
+msgid "Storage"
+msgstr "אחסון"
+
+msgctxt "System monitor storage table column"
+msgid "Device"
+msgstr "התקן"
+
+msgctxt "System monitor storage table column"
+msgid "Drive"
+msgstr "כונן"
+
+msgctxt "System monitor storage table column"
+msgid "Filesystem"
+msgstr "מערכת קבצים"
+
+msgctxt "System monitor storage table column"
+msgid "Size"
+msgstr "גודל"
+
+msgctxt "System monitor storage table column"
+msgid "Mount point"
+msgstr "נקודת עיגון"
+
+msgctxt "System monitor storage table column"
+msgid "Access"
+msgstr "גישה"
+
+msgctxt "System monitor storage table"
+msgid "Storage devices and mount points"
+msgstr "התקני אחסון ונקודות עיגון"
+
+msgctxt "System monitor storage status"
+msgid "Scanning devices and mount points…"
+msgstr "מתבצעת סריקה של התקנים ונקודות עיגון…"
+
+msgctxt "System monitor storage status"
+msgid "Storage data is unavailable."
+msgstr "נתוני האחסון אינם זמינים."
+
+msgctxt "System monitor storage status"
+msgid "Unable to refresh the storage list."
+msgstr "לא ניתן לרענן את רשימת האחסון."
+
+msgctxt "System monitor storage status"
+msgid "The catalog is incomplete; %1 warnings were reported."
+msgstr "הקטלוג חלקי; דווחו %1 אזהרות."
+
+msgctxt "System monitor storage status"
+msgid "No drives or mounted devices found."
+msgstr "לא נמצאו כוננים או התקנים מעוגנים."
+
+msgctxt "System monitor storage summary"
+msgid "Drives: %1 · devices: %2 · mount points: %3"
+msgstr "כוננים: %1 · התקנים: %2 · נקודות עיגון: %3"
+
+msgctxt "System monitor storage value"
+msgid "—"
+msgstr "—"
+
+msgctxt "System monitor storage value"
+msgid "Unknown"
+msgstr "לא ידוע"
+
+msgctxt "System monitor storage value"
+msgid "No filesystem"
+msgstr "אין מערכת קבצים"
+
+msgctxt "System monitor storage value"
+msgid "Unknown device"
+msgstr "התקן לא ידוע"
+
+msgctxt "System monitor storage value"
+msgid "Not mounted"
+msgstr "לא מעוגן"
+
+msgctxt "System monitor storage value"
+msgid "Network"
+msgstr "רשת"
+
+msgctxt "System monitor storage value"
+msgid "Network share"
+msgstr "שיתוף רשת"
+
+msgctxt "System monitor storage access"
+msgid "Read-only"
+msgstr "קריאה בלבד"
+
+msgctxt "System monitor storage access"
+msgid "Read-write"
+msgstr "קריאה וכתיבה"
+
+msgctxt "System monitor storage access"
+msgid "%1 · removable"
+msgstr "%1 · התקן נשלף"

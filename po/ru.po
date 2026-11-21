@@ -289,3 +289,107 @@ msgstr "Процессы не найдены."
 msgctxt "System monitor process status"
 msgid "Unable to refresh the process list."
 msgstr "Не удалось обновить список процессов."
+
+msgctxt "System monitor view heading"
+msgid "Storage"
+msgstr "Накопители"
+
+msgctxt "System monitor page description"
+msgid "Drives, filesystems, and mount points."
+msgstr "Накопители, файловые системы и точки монтирования."
+
+msgctxt "System monitor navigation destination"
+msgid "Storage"
+msgstr "Накопители"
+
+msgctxt "System monitor storage table column"
+msgid "Device"
+msgstr "Устройство"
+
+msgctxt "System monitor storage table column"
+msgid "Drive"
+msgstr "Накопитель"
+
+msgctxt "System monitor storage table column"
+msgid "Filesystem"
+msgstr "Файловая система"
+
+msgctxt "System monitor storage table column"
+msgid "Size"
+msgstr "Размер"
+
+msgctxt "System monitor storage table column"
+msgid "Mount point"
+msgstr "Точка монтирования"
+
+msgctxt "System monitor storage table column"
+msgid "Access"
+msgstr "Доступ"
+
+msgctxt "System monitor storage table"
+msgid "Storage devices and mount points"
+msgstr "Устройства хранения и точки монтирования"
+
+msgctxt "System monitor storage status"
+msgid "Scanning devices and mount points…"
+msgstr "Поиск устройств и точек монтирования…"
+
+msgctxt "System monitor storage status"
+msgid "Storage data is unavailable."
+msgstr "Данные о накопителях недоступны."
+
+msgctxt "System monitor storage status"
+msgid "Unable to refresh the storage list."
+msgstr "Не удалось обновить список накопителей."
+
+msgctxt "System monitor storage status"
+msgid "The catalog is incomplete; %1 warnings were reported."
+msgstr "Каталог неполный; предупреждений: %1."
+
+msgctxt "System monitor storage status"
+msgid "No drives or mounted devices found."
+msgstr "Накопители и смонтированные устройства не найдены."
+
+msgctxt "System monitor storage summary"
+msgid "Drives: %1 · devices: %2 · mount points: %3"
+msgstr "Накопители: %1 · устройства: %2 · точки монтирования: %3"
+
+msgctxt "System monitor storage value"
+msgid "—"
+msgstr "—"
+
+msgctxt "System monitor storage value"
+msgid "Unknown"
+msgstr "Неизвестно"
+
+msgctxt "System monitor storage value"
+msgid "No filesystem"
+msgstr "Нет файловой системы"
+
+msgctxt "System monitor storage value"
+msgid "Unknown device"
+msgstr "Неизвестное устройство"
+
+msgctxt "System monitor storage value"
+msgid "Not mounted"
+msgstr "Не смонтировано"
+
+msgctxt "System monitor storage value"
+msgid "Network"
+msgstr "Сеть"
+
+msgctxt "System monitor storage value"
+msgid "Network share"
+msgstr "Сетевая папка"
+
+msgctxt "System monitor storage access"
+msgid "Read-only"
+msgstr "Только чтение"
+
+msgctxt "System monitor storage access"
+msgid "Read-write"
+msgstr "Чтение и запись"
+
+msgctxt "System monitor storage access"
+msgid "%1 · removable"
+msgstr "%1 · съёмное устройство"

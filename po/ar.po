@@ -289,3 +289,107 @@ msgstr "لم يتم العثور على عمليات."
 msgctxt "System monitor process status"
 msgid "Unable to refresh the process list."
 msgstr "تعذّر تحديث قائمة العمليات."
+
+msgctxt "System monitor view heading"
+msgid "Storage"
+msgstr "التخزين"
+
+msgctxt "System monitor page description"
+msgid "Drives, filesystems, and mount points."
+msgstr "محركات الأقراص وأنظمة الملفات ونقاط التحميل."
+
+msgctxt "System monitor navigation destination"
+msgid "Storage"
+msgstr "التخزين"
+
+msgctxt "System monitor storage table column"
+msgid "Device"
+msgstr "الجهاز"
+
+msgctxt "System monitor storage table column"
+msgid "Drive"
+msgstr "محرك الأقراص"
+
+msgctxt "System monitor storage table column"
+msgid "Filesystem"
+msgstr "نظام الملفات"
+
+msgctxt "System monitor storage table column"
+msgid "Size"
+msgstr "الحجم"
+
+msgctxt "System monitor storage table column"
+msgid "Mount point"
+msgstr "نقطة التحميل"
+
+msgctxt "System monitor storage table column"
+msgid "Access"
+msgstr "الوصول"
+
+msgctxt "System monitor storage table"
+msgid "Storage devices and mount points"
+msgstr "أجهزة التخزين ونقاط التحميل"
+
+msgctxt "System monitor storage status"
+msgid "Scanning devices and mount points…"
+msgstr "جارٍ فحص الأجهزة ونقاط التحميل…"
+
+msgctxt "System monitor storage status"
+msgid "Storage data is unavailable."
+msgstr "بيانات التخزين غير متاحة."
+
+msgctxt "System monitor storage status"
+msgid "Unable to refresh the storage list."
+msgstr "تعذّر تحديث قائمة التخزين."
+
+msgctxt "System monitor storage status"
+msgid "The catalog is incomplete; %1 warnings were reported."
+msgstr "الفهرس غير مكتمل؛ عدد التحذيرات: %1."
+
+msgctxt "System monitor storage status"
+msgid "No drives or mounted devices found."
+msgstr "لم يتم العثور على محركات أقراص أو أجهزة محمّلة."
+
+msgctxt "System monitor storage summary"
+msgid "Drives: %1 · devices: %2 · mount points: %3"
+msgstr "محركات الأقراص: %1 · الأجهزة: %2 · نقاط التحميل: %3"
+
+msgctxt "System monitor storage value"
+msgid "—"
+msgstr "—"
+
+msgctxt "System monitor storage value"
+msgid "Unknown"
+msgstr "غير معروف"
+
+msgctxt "System monitor storage value"
+msgid "No filesystem"
+msgstr "لا يوجد نظام ملفات"
+
+msgctxt "System monitor storage value"
+msgid "Unknown device"
+msgstr "جهاز غير معروف"
+
+msgctxt "System monitor storage value"
+msgid "Not mounted"
+msgstr "غير محمّل"
+
+msgctxt "System monitor storage value"
+msgid "Network"
+msgstr "الشبكة"
+
+msgctxt "System monitor storage value"
+msgid "Network share"
+msgstr "مشاركة شبكية"
+
+msgctxt "System monitor storage access"
+msgid "Read-only"
+msgstr "للقراءة فقط"
+
+msgctxt "System monitor storage access"
+msgid "Read-write"
+msgstr "للقراءة والكتابة"
+
+msgctxt "System monitor storage access"
+msgid "%1 · removable"
+msgstr "%1 · قابل للإزالة"
