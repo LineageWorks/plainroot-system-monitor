@@ -8,7 +8,8 @@ return {
   layers = {
     {
       id = "cpu-core-usage",
-      type = "line",
+      type = "area",
+      baseline = 0,
       data_source = "monitor.cpu.core.usage",
     },
   },

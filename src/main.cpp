@@ -692,11 +692,8 @@ bool create_graph_pages(MonitorApp &app) {
         app.lua_views[view_index], id,
         static_cast<uint32_t>(std::char_traits<char>::length(id)));
   };
-  // Give every core chart the full page width, like the aggregate CPU chart,
-  // so its plot and time-axis labels stay readable. A 280-unit minimum matches
-  // the graph view's own minimum width on compact displays.
   app.cpu_core_grid = plainroot_ui_adaptive_grid_create_v1(
-      app.context, 280.0F, 1, 16.0F, 16.0F, 0.0F);
+      app.context, 320.0F, 4, 16.0F, 16.0F, 0.0F);
   if (app.cpu_core_grid == nullptr ||
       !add_child(slot(1, "cpu_core_graphs"), app.cpu_core_grid))
     return false;
