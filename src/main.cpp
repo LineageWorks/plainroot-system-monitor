@@ -10,6 +10,7 @@
 #include <plainroot/toolkit/toolkit.h>
 #include <plainroot/toolkit_graph/graph_view.h>
 #include <plainroot/toolkit_lua/toolkit_lua.h>
+#include <plainroot/ui/theme.h>
 #include <plainroot/ui/widgets.h>
 
 #include <algorithm>
@@ -52,9 +53,14 @@ constexpr char kSelectedInterfaceKeyName[] = "monitor.selected_interface";
 constexpr char kCpuSource[] = "monitor.cpu.percent";
 constexpr char kCpuCoreSource[] = "monitor.cpu.core.usage";
 constexpr char kMemorySource[] = "monitor.memory.percent";
+constexpr char kMemoryCompositionSource[] = "monitor.memory.composition";
 constexpr char kSwapSource[] = "monitor.swap.percent";
 constexpr char kReceiveSource[] = "monitor.network.receive_rate";
 constexpr char kTransmitSource[] = "monitor.network.transmit_rate";
+constexpr std::array<uint32_t, 4> kMemoryCompositionColorRoles{
+    PLAINROOT_UI_COLOR_PRIMARY_V3, PLAINROOT_UI_COLOR_SECONDARY_V3,
+    PLAINROOT_UI_COLOR_TERTIARY_V3,
+    PLAINROOT_UI_COLOR_PRIMARY_CONTAINER_V3};
 
 std::vector<plainroot::system_monitor::GraphSample> network_graph_window(
     std::vector<plainroot::system_monitor::GraphSample> samples) {
@@ -286,6 +292,7 @@ enum class MetricKind {
   cpu,
   cpu_core,
   memory,
+  memory_composition,
   swap_memory,
   network_download,
   network_upload
@@ -313,7 +320,7 @@ struct GraphPanel {
 };
 
 struct UpdateTask {
-  plainroot_system_info_snapshot_v2 system{};
+  plainroot_system_info_snapshot_v3 system{};
   uint64_t cpu_cores_timestamp_ns = 0;
   bool cpu_cores_available = false;
   std::vector<CpuCoreUsage> cpu_cores;
@@ -345,8 +352,10 @@ struct MonitorApp {
   std::filesystem::path data_dir;
   std::string language = "en";
   uint32_t text_direction = PLAINROOT_UI_TEXT_LTR;
-  std::array<GraphPanel, 7> panels{};
+  std::array<GraphPanel, 8> panels{};
   plainroot_ui_widget *cpu_core_grid = nullptr;
+  plainroot_ui_widget *memory_legend_card = nullptr;
+  std::array<plainroot_ui_widget *, 4> memory_legend_values{};
   std::map<uint32_t, std::unique_ptr<CpuCoreGraph>> cpu_core_graphs;
   std::vector<NetworkInterface> interfaces;
   std::vector<plainroot_ui_widget *> interface_options;
@@ -356,6 +365,8 @@ struct MonitorApp {
   History receive_history;
   History transmit_history;
   bool swap_graph_active = false;
+  bool memory_composition_active = false;
+  std::array<uint64_t, 4> memory_composition_bytes{};
   plainroot::system_monitor::WorkerWake worker_wake;
   std::jthread worker;
 
@@ -440,7 +451,22 @@ struct MonitorApp {
   void set_string(const char *binding, std::string_view value);
 };
 
-std::string selection_summary(const GraphPanel &panel, double x, double y) {
+std::string memory_composition_category(uint64_t datum_id) {
+  constexpr std::array<const char *, 4> categories{"Used", "Free", "Shared",
+                                                  "Cached"};
+  if (datum_id == 0 || datum_id > categories.size()) return {};
+  return localized("System monitor memory composition category",
+                   categories[static_cast<size_t>(datum_id - 1)]);
+}
+
+std::string selection_summary(const GraphPanel &panel, double x, double y,
+                              uint64_t datum_id) {
+  if (panel.kind == MetricKind::memory_composition) {
+    std::string summary = localized("Graph slice summary", "%1: %2");
+    summary = replace_first(std::move(summary), "%1",
+                            memory_composition_category(datum_id));
+    return replace_first(std::move(summary), "%2", format_bytes(y));
+  }
   const std::string value = format_number(y, 1, 1);
   std::string metric;
   switch (panel.kind) {
@@ -458,6 +484,8 @@ std::string selection_summary(const GraphPanel &panel, double x, double y) {
   case MetricKind::swap_memory:
     metric = value + "%";
     break;
+  case MetricKind::memory_composition:
+    break;
   case MetricKind::network_download:
   case MetricKind::network_upload:
     metric = format_rate(y);
@@ -473,12 +501,13 @@ std::string selection_summary(const GraphPanel &panel, double x, double y) {
   return replace_first(std::move(summary), "%2", format_number(elapsed, 0, 0));
 }
 
-void graph_selection_changed(void *user_data, const char *, size_t, uint64_t,
-                             double x, double y) {
+void graph_selection_changed(void *user_data, const char *, size_t,
+                             uint64_t datum_id, double x, double y) {
   auto *panel = static_cast<GraphPanel *>(user_data);
   if (panel == nullptr || panel->owner == nullptr)
     return;
-  panel->owner->set_string("graph_selection", selection_summary(*panel, x, y));
+  panel->owner->set_string("graph_selection",
+                           selection_summary(*panel, x, y, datum_id));
 }
 
 int graph_format_tick(void *user_data, uint32_t axis, double value,
@@ -512,13 +541,13 @@ int graph_format_tick(void *user_data, uint32_t axis, double value,
   return 1;
 }
 
-int graph_selection_summary(void *user_data, const char *, size_t, uint64_t,
-                            double x, double y, char *output, size_t capacity,
-                            size_t *length) {
+int graph_selection_summary(void *user_data, const char *, size_t,
+                            uint64_t datum_id, double x, double y,
+                            char *output, size_t capacity, size_t *length) {
   if (user_data == nullptr || output == nullptr || length == nullptr)
     return 0;
   const std::string summary =
-      selection_summary(*static_cast<GraphPanel *>(user_data), x, y);
+      selection_summary(*static_cast<GraphPanel *>(user_data), x, y, datum_id);
   if (summary.size() >= capacity)
     return 0;
   std::copy(summary.begin(), summary.end(), output);
@@ -642,6 +671,53 @@ bool create_network_selector(MonitorApp &app, plainroot_ui_widget *parent) {
 void lua_boolean_changed(void *user_data, const char *binding,
                          uint32_t binding_length, uint32_t checked);
 
+bool create_memory_legend(MonitorApp &app, plainroot_ui_widget *parent) {
+  constexpr std::array<const char *, 4> categories{"Used", "Free", "Shared",
+                                                  "Cached"};
+  app.memory_legend_card = plainroot_ui_card_create_v1(
+      app.context, PLAINROOT_UI_CARD_FILLED, 1.0F);
+  auto *content = plainroot_ui_box_create_v1(
+      app.context, PLAINROOT_UI_AXIS_VERTICAL, 12.0F, 1.0F);
+  if (app.memory_legend_card == nullptr || content == nullptr ||
+      !add_child(parent, app.memory_legend_card) ||
+      !add_child(app.memory_legend_card, content))
+    return false;
+
+  for (size_t index = 0; index < categories.size(); ++index) {
+    const auto label_text = localized("System monitor memory composition category",
+                                      categories[index]);
+    auto *row = plainroot_ui_box_create_v1(
+        app.context, PLAINROOT_UI_AXIS_HORIZONTAL, 12.0F, 0.0F);
+    auto *swatch = plainroot_ui_box_create_v1(
+        app.context, PLAINROOT_UI_AXIS_VERTICAL, 0.0F, 0.0F);
+    auto *label = plainroot_ui_label_create_v1(
+        app.context, label_text.data(), static_cast<uint32_t>(label_text.size()),
+        PLAINROOT_UI_COLOR_ON_SURFACE_V3, 1.0F);
+    constexpr char value_placeholder[] = "—";
+    auto *value = plainroot_ui_label_create_v1(
+        app.context, value_placeholder, sizeof(value_placeholder) - 1,
+        PLAINROOT_UI_COLOR_ON_SURFACE_VARIANT_V3, 0.0F);
+    if (row == nullptr || swatch == nullptr || label == nullptr ||
+        value == nullptr ||
+        plainroot_ui_widget_set_minimum_size_v1(swatch, 16.0F, 16.0F) !=
+            PLAINROOT_UI_RESULT_OK ||
+        plainroot_ui_widget_set_surface_color_role_v1(
+            swatch, kMemoryCompositionColorRoles[index]) !=
+            PLAINROOT_UI_RESULT_OK ||
+        plainroot_ui_widget_set_corner_radius_v1(swatch, 3.0F) !=
+            PLAINROOT_UI_RESULT_OK ||
+        plainroot_ui_label_set_typography_v1(
+            label, PLAINROOT_UI_LABEL_LABEL_LARGE) != PLAINROOT_UI_RESULT_OK ||
+        plainroot_ui_label_set_typography_v1(
+            value, PLAINROOT_UI_LABEL_BODY_MEDIUM) != PLAINROOT_UI_RESULT_OK ||
+        !add_child(content, row) || !add_child(row, swatch) ||
+        !add_child(row, label) || !add_child(row, value))
+      return false;
+    app.memory_legend_values[index] = value;
+  }
+  return true;
+}
+
 bool create_graph_pages(MonitorApp &app) {
   const auto tr = [](const char *context, const char *text) {
     return localized(context, text);
@@ -718,6 +794,10 @@ bool create_graph_pages(MonitorApp &app) {
       tr("Accessible graph name", "CPU utilization history");
   const std::string memory_name =
       tr("Accessible graph name", "Memory utilization history");
+  const std::string memory_composition_title =
+      tr("System monitor graph title", "Memory composition");
+  const std::string memory_composition_name =
+      tr("Accessible graph name", "Memory composition breakdown");
   const std::string swap_name =
       tr("Accessible graph name", "Swap utilization history");
   const std::string cpu_description =
@@ -728,6 +808,11 @@ bool create_graph_pages(MonitorApp &app) {
       tr("Accessible graph description",
          "Memory usage percentage for the last five minutes. Use arrow keys to "
          "inspect samples.");
+  const std::string memory_composition_description = tr(
+      "Accessible graph description",
+      "Memory composition by used, free, shared, and cached bytes. Shared is "
+      "subtracted from cached to avoid counting it twice; used is the "
+      "remaining total. Use arrow keys to inspect slices.");
   const std::string swap_description =
       tr("Accessible graph description",
          "Swap usage percentage for the last five minutes. Use arrow keys to "
@@ -777,6 +862,10 @@ bool create_graph_pages(MonitorApp &app) {
              upload_name, upload_description, kTransmitSource);
   init_panel(6, MetricKind::swap_memory, app.data_dir / "swap.graph.lua",
              swap_title, swap_name, swap_description, kSwapSource);
+  init_panel(7, MetricKind::memory_composition,
+             app.data_dir / "memory-composition.graph.lua",
+             memory_composition_title, memory_composition_name,
+             memory_composition_description, kMemoryCompositionSource);
   if (!load_graph_panel(app, app.panels[0], slot(0, "overview_cpu_graph")) ||
       !load_graph_panel(app, app.panels[1],
                         slot(0, "overview_memory_graph")) ||
@@ -788,7 +877,14 @@ bool create_graph_pages(MonitorApp &app) {
       !load_graph_panel(app, app.panels[5],
                         slot(3, "network_upload_graph")) ||
       !load_graph_panel(app, app.panels[6], slot(2, "swap_graph")) ||
+      !load_graph_panel(app, app.panels[7],
+                        slot(2, "memory_composition_graph")) ||
+      !create_memory_legend(app, slot(2, "memory_composition_legend")) ||
       plainroot_ui_widget_set_visible_v1(app.panels[6].card, 0) !=
+          PLAINROOT_UI_RESULT_OK ||
+      plainroot_ui_widget_set_visible_v1(app.panels[7].card, 0) !=
+          PLAINROOT_UI_RESULT_OK ||
+      plainroot_ui_widget_set_visible_v1(app.memory_legend_card, 0) !=
           PLAINROOT_UI_RESULT_OK)
     return false;
 
@@ -1056,7 +1152,7 @@ void MonitorApp::sample_loop(std::stop_token token) {
         was_paused = false;
       }
       std::string sample_error;
-      const auto system = sampler.sample_v2(&sample_error);
+      const auto system = sampler.sample_v3(&sample_error);
       auto network = plainroot::system_info::sample_network(&sample_error);
       auto cpu_cores = plainroot::system_info::sample_cpu_cores(&sample_error);
       if (!system && !network && !cpu_cores) {
@@ -1170,6 +1266,46 @@ void MonitorApp::update_summaries(const UpdateTask &update) {
     set_string("memory_available_summary", available);
     set_string("memory_available_value", available);
   }
+  const bool memory_sampled =
+      (update.system.valid_fields & PLAINROOT_SYSTEM_INFO_MEMORY_VALID) != 0;
+  if (memory_sampled) {
+    const bool has_memory_breakdown =
+        (update.system.valid_fields &
+         PLAINROOT_SYSTEM_INFO_MEMORY_BREAKDOWN_VALID) != 0 &&
+        update.system.memory_total_bytes != 0;
+    if (has_memory_breakdown) {
+      const uint64_t total = update.system.memory_total_bytes;
+      const uint64_t free = std::min(update.system.memory_free_bytes, total);
+      const uint64_t shared =
+          std::min(update.system.memory_shared_bytes, total - free);
+      const uint64_t cached_inclusive =
+          std::min(update.system.memory_cached_bytes, total);
+      const uint64_t cached_exclusive =
+          cached_inclusive > shared ? cached_inclusive - shared : 0;
+      const uint64_t cached =
+          std::min(cached_exclusive, total - free - shared);
+      memory_composition_bytes = {total - free - shared - cached, free,
+                                  shared, cached};
+    } else {
+      memory_composition_bytes = {};
+    }
+    if (memory_composition_active != has_memory_breakdown) {
+      const uint32_t visible = has_memory_breakdown ? 1U : 0U;
+      if (plainroot_ui_widget_set_visible_v1(panels[7].card, visible) ==
+              PLAINROOT_UI_RESULT_OK &&
+          plainroot_ui_widget_set_visible_v1(memory_legend_card, visible) ==
+              PLAINROOT_UI_RESULT_OK)
+        memory_composition_active = has_memory_breakdown;
+    }
+    for (size_t index = 0; index < memory_legend_values.size(); ++index) {
+      const std::string value =
+          has_memory_breakdown ? format_bytes(memory_composition_bytes[index])
+                               : "—";
+      (void)plainroot_ui_widget_set_text_v1(
+          memory_legend_values[index], value.data(),
+          static_cast<uint32_t>(value.size()));
+    }
+  }
   std::string interface_detail;
   if (update.interface_name.empty()) {
     interface_detail = localized("System monitor network detail",
@@ -1272,6 +1408,14 @@ bool MonitorApp::update_graphs() {
   const auto cpu = to_graph_samples(cpu_values);
   const auto memory = to_graph_samples(memory_values);
   const auto swap = to_graph_samples(swap_values);
+  std::vector<plainroot_graph_lua_sample_v1> composition;
+  composition.reserve(memory_composition_bytes.size());
+  for (size_t index = 0; index < memory_composition_bytes.size(); ++index) {
+    const auto bytes = memory_composition_bytes[index];
+    composition.push_back(
+        {static_cast<double>(index), static_cast<double>(bytes), index + 1,
+         memory_composition_active && bytes != 0 ? 1U : 0U});
+  }
   const auto receive = to_graph_samples(receive_values);
   const auto transmit = to_graph_samples(transmit_values);
   const auto receive_axis_max =
@@ -1302,6 +1446,10 @@ bool MonitorApp::update_graphs() {
       replace_source(panel, panel.source, cpu);
     else if (panel.kind == MetricKind::memory)
       replace_source(panel, panel.source, memory);
+    else if (panel.kind == MetricKind::memory_composition) {
+      if (!memory_composition_active) continue;
+      replace_source(panel, panel.source, composition);
+    }
     else if (panel.kind == MetricKind::swap_memory)
       replace_source(panel, panel.source, swap);
     else if (is_network_metric(panel.kind)) {

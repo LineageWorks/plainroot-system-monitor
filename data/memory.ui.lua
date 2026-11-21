@@ -28,7 +28,7 @@ return {
                   {
                     type = "paragraph",
                     text = {
-                      message = "Physical memory usage for the last five minutes.",
+                      message = "Physical memory usage and composition. Shared memory is shown separately from cache; Used is the remaining total.",
                       context = "System monitor page description",
                     },
                   },
@@ -80,6 +80,16 @@ return {
                       },
                     },
                   },
+                },
+              },
+              {
+                type = "adaptive_grid",
+                min_column_width = 280,
+                max_columns = 2,
+                spacing = 16,
+                children = {
+                  { type = "slot", id = "memory_composition_graph" },
+                  { type = "slot", id = "memory_composition_legend" },
                 },
               },
               {
