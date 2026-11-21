@@ -18,6 +18,7 @@
 #include <array>
 #include <chrono>
 #include <cmath>
+#include <cctype>
 #include <cstdio>
 #include <filesystem>
 #include <map>
@@ -51,6 +52,9 @@ using plainroot::system_monitor::ProcessUsage;
 
 constexpr std::size_t kProcessDisplayLimit = 100;
 constexpr std::size_t kProcessTableColumnCount = 5;
+constexpr uint32_t kDefaultProcessSortColumn = 2;
+constexpr uint32_t kDefaultProcessSortDirection =
+    PLAINROOT_UI_TABLE_SORT_DESCENDING;
 
 constexpr char kDomain[] = "plainroot-system-monitor";
 constexpr char kPausedKeyName[] = "monitor.sampling_paused";
@@ -358,6 +362,12 @@ struct MonitorApp {
   plainroot_render_text_context *graph_text = nullptr;
   plainroot_ui_widget *interface_dropdown = nullptr;
   plainroot_ui_widget *process_table = nullptr;
+  std::vector<ProcessUsage> process_rows;
+  std::size_t process_count = 0;
+  uint64_t process_memory_total_bytes = 0;
+  uint32_t process_sort_column = kDefaultProcessSortColumn;
+  uint32_t process_sort_direction = kDefaultProcessSortDirection;
+  bool process_data_available = false;
   std::filesystem::path data_dir;
   std::string language = "en";
   uint32_t text_direction = PLAINROOT_UI_TEXT_LTR;
@@ -456,10 +466,15 @@ struct MonitorApp {
   void apply_update(UpdateTask &update);
   void update_summaries(const UpdateTask &update);
   void update_process_table(const UpdateTask &update);
+  void refresh_process_table();
   bool update_graphs();
   void rebuild_interface_options();
   void set_string(const char *binding, std::string_view value);
 };
+
+void process_table_sort_changed(void *user_data,
+                                plainroot_ui_widget *table,
+                                uint32_t column, uint32_t direction);
 
 std::string memory_composition_category(uint64_t datum_id) {
   constexpr std::array<const char *, 4> categories{"Used", "Free", "Shared",
@@ -704,6 +719,12 @@ bool create_process_table(MonitorApp &app, plainroot_ui_widget *parent) {
   auto *viewport =
       plainroot_ui_horizontal_scroll_area_create_v1(app.context, 0.0F, 0.0F);
   return app.process_table != nullptr && viewport != nullptr &&
+         plainroot_ui_table_set_sort_callback_v1(
+             app.process_table, process_table_sort_changed, &app) ==
+             PLAINROOT_UI_RESULT_OK &&
+         plainroot_ui_table_set_sort_state_v1(
+             app.process_table, kDefaultProcessSortColumn,
+             kDefaultProcessSortDirection) == PLAINROOT_UI_RESULT_OK &&
          add_child(viewport, app.process_table) && add_child(parent, viewport);
 }
 
@@ -1206,19 +1227,7 @@ void MonitorApp::sample_loop(std::stop_token token) {
       std::string process_error;
       const bool processes_available =
           process_sampler.sample(&processes, &process_error);
-      if (processes_available) {
-        std::sort(processes.begin(), processes.end(),
-                  [](const auto &left, const auto &right) {
-                    if (left.cpu_valid != right.cpu_valid)
-                      return left.cpu_valid;
-                    if (left.cpu_percent != right.cpu_percent)
-                      return left.cpu_percent > right.cpu_percent;
-                    return left.pid < right.pid;
-                  });
-      }
       const auto process_count = processes.size();
-      if (processes.size() > kProcessDisplayLimit)
-        processes.resize(kProcessDisplayLimit);
       if (!system && !network && !cpu_cores && !processes_available) {
         if (sample_error.empty()) sample_error = std::move(process_error);
         if (!sample_error.empty())
@@ -1408,13 +1417,29 @@ void MonitorApp::update_summaries(const UpdateTask &update) {
 }
 
 void MonitorApp::update_process_table(const UpdateTask &update) {
-  if (process_table == nullptr)
-    return;
+  if (process_table == nullptr) return;
+  process_data_available = update.processes_available;
+  process_count = update.process_count;
+  process_memory_total_bytes =
+      (update.system.valid_fields & PLAINROOT_SYSTEM_INFO_MEMORY_VALID) != 0
+          ? update.system.memory_total_bytes
+          : 0;
+  try {
+    process_rows = update.processes;
+  } catch (...) {
+    process_rows.clear();
+    process_data_available = false;
+  }
+  refresh_process_table();
+}
+
+void MonitorApp::refresh_process_table() {
+  if (process_table == nullptr) return;
   const auto set_summary = [this](std::string_view context,
                                   std::string_view fallback) {
     set_string("process_summary", localized(context, fallback));
   };
-  if (!update.processes_available) {
+  if (!process_data_available) {
     (void)plainroot_ui_table_set_rows_v1(
         process_table, nullptr, 0,
         static_cast<uint32_t>(kProcessTableColumnCount));
@@ -1422,7 +1447,7 @@ void MonitorApp::update_process_table(const UpdateTask &update) {
                 "Process data is unavailable.");
     return;
   }
-  if (update.processes.empty()) {
+  if (process_rows.empty()) {
     (void)plainroot_ui_table_set_rows_v1(
         process_table, nullptr, 0,
         static_cast<uint32_t>(kProcessTableColumnCount));
@@ -1430,14 +1455,68 @@ void MonitorApp::update_process_table(const UpdateTask &update) {
     return;
   }
 
+  const auto compare_name = [](std::string_view left,
+                               std::string_view right) {
+    const size_t shared = std::min(left.size(), right.size());
+    for (size_t index = 0; index < shared; ++index) {
+      const auto left_char = static_cast<unsigned char>(left[index]);
+      const auto right_char = static_cast<unsigned char>(right[index]);
+      const int left_folded = std::tolower(left_char);
+      const int right_folded = std::tolower(right_char);
+      if (left_folded < right_folded) return -1;
+      if (left_folded > right_folded) return 1;
+    }
+    if (left.size() < right.size()) return -1;
+    if (left.size() > right.size()) return 1;
+    return 0;
+  };
+  std::sort(process_rows.begin(), process_rows.end(),
+            [this, &compare_name](const ProcessUsage &left,
+                                  const ProcessUsage &right) {
+              int comparison = 0;
+              switch (process_sort_column) {
+                case 0:
+                  comparison = left.pid < right.pid ? -1
+                      : left.pid > right.pid ? 1 : 0;
+                  break;
+                case 1:
+                  comparison = compare_name(left.name, right.name);
+                  break;
+                case 2:
+                  if (left.cpu_valid != right.cpu_valid)
+                    return left.cpu_valid;
+                  if (left.cpu_valid)
+                    comparison = left.cpu_percent < right.cpu_percent ? -1
+                        : left.cpu_percent > right.cpu_percent ? 1 : 0;
+                  break;
+                case 3:
+                  comparison = left.resident_bytes < right.resident_bytes ? -1
+                      : left.resident_bytes > right.resident_bytes ? 1 : 0;
+                  break;
+                case 4:
+                  comparison = left.state < right.state ? -1
+                      : left.state > right.state ? 1 : 0;
+                  break;
+                default:
+                  comparison = 0;
+                  break;
+              }
+              if (comparison == 0) return left.pid < right.pid;
+              return process_sort_direction ==
+                             PLAINROOT_UI_TABLE_SORT_ASCENDING
+                  ? comparison < 0
+                  : comparison > 0;
+            });
+
   std::vector<std::string> values;
   std::vector<plainroot_ui_table_cell_v1> cells;
-  values.reserve(update.processes.size() * kProcessTableColumnCount);
-  cells.reserve(update.processes.size() * kProcessTableColumnCount);
-  const bool memory_available =
-      (update.system.valid_fields & PLAINROOT_SYSTEM_INFO_MEMORY_VALID) != 0 &&
-      update.system.memory_total_bytes != 0;
-  for (const auto &process : update.processes) {
+  const std::size_t visible_count =
+      std::min(process_rows.size(), kProcessDisplayLimit);
+  values.reserve(visible_count * kProcessTableColumnCount);
+  cells.reserve(visible_count * kProcessTableColumnCount);
+  const bool memory_available = process_memory_total_bytes != 0;
+  for (std::size_t index = 0; index < visible_count; ++index) {
+    const auto &process = process_rows[index];
     values.push_back(format_number(process.pid, 0, 0));
     values.push_back(
         plainroot::system_monitor::interface_name_for_display(process.name));
@@ -1447,7 +1526,7 @@ void MonitorApp::update_process_table(const UpdateTask &update) {
     if (memory_available) {
       const double memory_percent =
           100.0 * static_cast<double>(process.resident_bytes) /
-          static_cast<double>(update.system.memory_total_bytes);
+          static_cast<double>(process_memory_total_bytes);
       values.push_back(format_number(memory_percent, 1, 1) + "%");
     } else {
       values.emplace_back("—");
@@ -1462,7 +1541,7 @@ void MonitorApp::update_process_table(const UpdateTask &update) {
     cells.push_back(cell);
   }
   const auto result = plainroot_ui_table_set_rows_v1(
-      process_table, cells.data(), static_cast<uint32_t>(update.processes.size()),
+      process_table, cells.data(), static_cast<uint32_t>(visible_count),
       static_cast<uint32_t>(kProcessTableColumnCount));
   if (result != PLAINROOT_UI_RESULT_OK) {
     set_summary("System monitor process status",
@@ -1472,12 +1551,26 @@ void MonitorApp::update_process_table(const UpdateTask &update) {
 
   std::string summary = localized(
       "System monitor process summary",
-      "Showing %1 of %2 processes by CPU usage");
+      "Showing %1 of %2 processes");
   summary = replace_first(std::move(summary), "%1",
-                          format_number(update.processes.size(), 0, 0));
+                          format_number(visible_count, 0, 0));
   summary = replace_first(std::move(summary), "%2",
-                          format_number(update.process_count, 0, 0));
+                          format_number(process_count, 0, 0));
   set_string("process_summary", summary);
+}
+
+void process_table_sort_changed(void *user_data,
+                                plainroot_ui_widget *table,
+                                uint32_t column, uint32_t direction) {
+  auto* app = static_cast<MonitorApp*>(user_data);
+  if (app == nullptr || table != app->process_table ||
+      column >= kProcessTableColumnCount ||
+      (direction != PLAINROOT_UI_TABLE_SORT_ASCENDING &&
+       direction != PLAINROOT_UI_TABLE_SORT_DESCENDING))
+    return;
+  app->process_sort_column = column;
+  app->process_sort_direction = direction;
+  app->refresh_process_table();
 }
 
 void MonitorApp::rebuild_interface_options() {

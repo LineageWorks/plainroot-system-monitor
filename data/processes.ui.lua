@@ -28,7 +28,7 @@ return {
                   {
                     type = "paragraph",
                     text = {
-                      message = "Live process list sorted by CPU usage; CPU can exceed 100% across cores.",
+                      message = "Live process list; CPU can exceed 100% across cores.",
                       context = "System monitor page description",
                     },
                   },
