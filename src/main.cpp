@@ -716,16 +716,21 @@ bool create_process_table(MonitorApp &app, plainroot_ui_widget *parent) {
       app.context, columns.data(), static_cast<uint32_t>(columns.size()),
       accessible_name.data(), static_cast<uint32_t>(accessible_name.size()),
       0.0F);
-  auto *viewport =
-      plainroot_ui_horizontal_scroll_area_create_v1(app.context, 0.0F, 0.0F);
-  return app.process_table != nullptr && viewport != nullptr &&
+  auto *vertical_viewport = plainroot_ui_vertical_scroll_area_create_v1(
+      app.context, 0.0F, 0.0F, 1.0F);
+  auto *horizontal_viewport =
+      plainroot_ui_horizontal_scroll_area_create_v1(app.context, 0.0F, 1.0F);
+  return app.process_table != nullptr && vertical_viewport != nullptr &&
+         horizontal_viewport != nullptr &&
          plainroot_ui_table_set_sort_callback_v1(
              app.process_table, process_table_sort_changed, &app) ==
              PLAINROOT_UI_RESULT_OK &&
          plainroot_ui_table_set_sort_state_v1(
              app.process_table, kDefaultProcessSortColumn,
              kDefaultProcessSortDirection) == PLAINROOT_UI_RESULT_OK &&
-         add_child(viewport, app.process_table) && add_child(parent, viewport);
+         add_child(horizontal_viewport, app.process_table) &&
+         add_child(vertical_viewport, horizontal_viewport) &&
+         add_child(parent, vertical_viewport);
 }
 
 void lua_boolean_changed(void *user_data, const char *binding,
