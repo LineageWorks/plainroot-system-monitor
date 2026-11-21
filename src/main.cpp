@@ -1,5 +1,6 @@
 #include "monitor_model.hpp"
 #include "application_manifest.hpp"
+#include "process_sampler.hpp"
 #include "worker_wake.hpp"
 
 #include <plainroot/graph_lua/graph_lua.h>
@@ -46,6 +47,10 @@ using plainroot::system_monitor::History;
 using plainroot::system_monitor::CpuCoreUsage;
 using plainroot::system_monitor::NetworkCounter;
 using plainroot::system_monitor::NetworkRates;
+using plainroot::system_monitor::ProcessUsage;
+
+constexpr std::size_t kProcessDisplayLimit = 100;
+constexpr std::size_t kProcessTableColumnCount = 5;
 
 constexpr char kDomain[] = "plainroot-system-monitor";
 constexpr char kPausedKeyName[] = "monitor.sampling_paused";
@@ -328,6 +333,9 @@ struct UpdateTask {
   std::vector<NetworkInterface> interfaces;
   std::string interface_name;
   std::optional<NetworkRates> rates;
+  bool processes_available = false;
+  std::size_t process_count = 0;
+  std::vector<ProcessUsage> processes;
 };
 
 struct CpuCoreGraph {
@@ -343,12 +351,13 @@ struct MonitorApp {
   plainroot_toolkit_window *window = nullptr;
   plainroot_toolkit_navigation_host *navigation_host = nullptr;
   plainroot::system_monitor::ApplicationManifest manifest;
-  std::array<plainroot_toolkit_lua_view *, 4> lua_views{};
+  std::array<plainroot_toolkit_lua_view *, 5> lua_views{};
   plainroot_state_store *state_store = nullptr;
   plainroot_state_key_v1 paused_key{};
   plainroot_state_key_v1 interface_key{};
   plainroot_render_text_context *graph_text = nullptr;
   plainroot_ui_widget *interface_dropdown = nullptr;
+  plainroot_ui_widget *process_table = nullptr;
   std::filesystem::path data_dir;
   std::string language = "en";
   uint32_t text_direction = PLAINROOT_UI_TEXT_LTR;
@@ -446,6 +455,7 @@ struct MonitorApp {
   void sample_loop(std::stop_token token);
   void apply_update(UpdateTask &update);
   void update_summaries(const UpdateTask &update);
+  void update_process_table(const UpdateTask &update);
   bool update_graphs();
   void rebuild_interface_options();
   void set_string(const char *binding, std::string_view value);
@@ -668,6 +678,35 @@ bool create_network_selector(MonitorApp &app, plainroot_ui_widget *parent) {
          PLAINROOT_UI_RESULT_OK;
 }
 
+bool create_process_table(MonitorApp &app, plainroot_ui_widget *parent) {
+  constexpr std::array<const char *, kProcessTableColumnCount> column_messages{
+      "PID", "Process", "CPU %", "Memory %", "State"};
+  std::array<std::string, kProcessTableColumnCount> headers{};
+  std::array<plainroot_ui_table_column_v1, kProcessTableColumnCount> columns{};
+  constexpr std::array<float, kProcessTableColumnCount> weights{
+      0.0F, 3.0F, 1.0F, 1.0F, 0.0F};
+  for (size_t index = 0; index < column_messages.size(); ++index) {
+    headers[index] = localized("System monitor process table column",
+                               column_messages[index]);
+    columns[index].struct_size = sizeof(columns[index]);
+    columns[index].header_utf8 = headers[index].data();
+    columns[index].header_length =
+        static_cast<uint32_t>(headers[index].size());
+    columns[index].width_weight = weights[index];
+  }
+
+  const auto accessible_name =
+      localized("System monitor process table", "Running processes");
+  app.process_table = plainroot_ui_table_create_v1(
+      app.context, columns.data(), static_cast<uint32_t>(columns.size()),
+      accessible_name.data(), static_cast<uint32_t>(accessible_name.size()),
+      0.0F);
+  auto *viewport =
+      plainroot_ui_horizontal_scroll_area_create_v1(app.context, 0.0F, 0.0F);
+  return app.process_table != nullptr && viewport != nullptr &&
+         add_child(viewport, app.process_table) && add_child(parent, viewport);
+}
+
 void lua_boolean_changed(void *user_data, const char *binding,
                          uint32_t binding_length, uint32_t checked);
 
@@ -726,8 +765,10 @@ bool create_graph_pages(MonitorApp &app) {
   auto *cpu_page = make_page(app.context);
   auto *memory_page = make_page(app.context);
   auto *network_page = make_page(app.context);
+  auto *processes_page = make_page(app.context);
   if (overview_page == nullptr || cpu_page == nullptr ||
-      memory_page == nullptr || network_page == nullptr)
+      memory_page == nullptr || network_page == nullptr ||
+      processes_page == nullptr)
     return false;
 
   plainroot_toolkit_lua_view_options_v1 view_options{};
@@ -769,6 +810,7 @@ bool create_graph_pages(MonitorApp &app) {
       !create_lua_view(1, cpu_page, "cpu") ||
       !create_lua_view(2, memory_page, "memory") ||
       !create_lua_view(3, network_page, "network") ||
+      !create_lua_view(4, processes_page, "processes") ||
       plainroot_toolkit_lua_view_set_boolean_changed_v1(
           app.lua_views[0], lua_boolean_changed, &app, error.data(),
           error.size()) != PLAINROOT_TOOLKIT_LUA_RESULT_OK)
@@ -880,6 +922,7 @@ bool create_graph_pages(MonitorApp &app) {
       !load_graph_panel(app, app.panels[7],
                         slot(2, "memory_composition_graph")) ||
       !create_memory_legend(app, slot(2, "memory_composition_legend")) ||
+      !create_process_table(app, slot(4, "process_table")) ||
       plainroot_ui_widget_set_visible_v1(app.panels[6].card, 0) !=
           PLAINROOT_UI_RESULT_OK ||
       plainroot_ui_widget_set_visible_v1(app.panels[7].card, 0) !=
@@ -919,6 +962,7 @@ bool create_graph_pages(MonitorApp &app) {
   const std::pair<std::string_view, plainroot_ui_widget *> pages[]{
       {"overview", overview_page}, {"cpu", cpu_page},
       {"memory", memory_page},   {"network", network_page},
+      {"processes", processes_page},
   };
   uint32_t start_destination_id = 0;
   for (uint32_t index = 0; index < navigation.destination_count; ++index) {
@@ -1124,6 +1168,7 @@ void MonitorApp::sample_loop(std::stop_token token) {
   }
   plainroot::system_monitor::NetworkRateTracker network_tracker;
   plainroot::system_monitor::CpuCoreRateTracker cpu_core_tracker;
+  plainroot::system_monitor::ProcessSampler process_sampler;
   bool was_paused = false;
   while (!token.stop_requested()) {
     const auto observed_wake = worker_wake.generation();
@@ -1141,6 +1186,7 @@ void MonitorApp::sample_loop(std::stop_token token) {
       if (!was_paused) {
         network_tracker.reset();
         cpu_core_tracker.reset();
+        process_sampler.reset();
         sampler = plainroot::system_info::Sampler{};
         was_paused = true;
       }
@@ -1149,13 +1195,32 @@ void MonitorApp::sample_loop(std::stop_token token) {
         sampler = plainroot::system_info::Sampler{};
         network_tracker.reset();
         cpu_core_tracker.reset();
+        process_sampler.reset();
         was_paused = false;
       }
       std::string sample_error;
       const auto system = sampler.sample_v3(&sample_error);
       auto network = plainroot::system_info::sample_network(&sample_error);
       auto cpu_cores = plainroot::system_info::sample_cpu_cores(&sample_error);
-      if (!system && !network && !cpu_cores) {
+      std::vector<ProcessUsage> processes;
+      std::string process_error;
+      const bool processes_available =
+          process_sampler.sample(&processes, &process_error);
+      if (processes_available) {
+        std::sort(processes.begin(), processes.end(),
+                  [](const auto &left, const auto &right) {
+                    if (left.cpu_valid != right.cpu_valid)
+                      return left.cpu_valid;
+                    if (left.cpu_percent != right.cpu_percent)
+                      return left.cpu_percent > right.cpu_percent;
+                    return left.pid < right.pid;
+                  });
+      }
+      const auto process_count = processes.size();
+      if (processes.size() > kProcessDisplayLimit)
+        processes.resize(kProcessDisplayLimit);
+      if (!system && !network && !cpu_cores && !processes_available) {
+        if (sample_error.empty()) sample_error = std::move(process_error);
         if (!sample_error.empty())
           std::fprintf(stderr, "plainroot-system-monitor: %s\n",
                        sample_error.c_str());
@@ -1164,6 +1229,9 @@ void MonitorApp::sample_loop(std::stop_token token) {
         if (update == nullptr)
           return;
         update->owner = this;
+        update->processes_available = processes_available;
+        update->process_count = process_count;
+        update->processes = std::move(processes);
         if (system)
           update->system = *system;
         if (cpu_cores) {
@@ -1337,6 +1405,79 @@ void MonitorApp::update_summaries(const UpdateTask &update) {
   set_string("network_interface_detail", interface_detail);
   set_string("network_receive_detail", receive_detail);
   set_string("network_send_detail", send_detail);
+}
+
+void MonitorApp::update_process_table(const UpdateTask &update) {
+  if (process_table == nullptr)
+    return;
+  const auto set_summary = [this](std::string_view context,
+                                  std::string_view fallback) {
+    set_string("process_summary", localized(context, fallback));
+  };
+  if (!update.processes_available) {
+    (void)plainroot_ui_table_set_rows_v1(
+        process_table, nullptr, 0,
+        static_cast<uint32_t>(kProcessTableColumnCount));
+    set_summary("System monitor process status",
+                "Process data is unavailable.");
+    return;
+  }
+  if (update.processes.empty()) {
+    (void)plainroot_ui_table_set_rows_v1(
+        process_table, nullptr, 0,
+        static_cast<uint32_t>(kProcessTableColumnCount));
+    set_summary("System monitor process status", "No processes found.");
+    return;
+  }
+
+  std::vector<std::string> values;
+  std::vector<plainroot_ui_table_cell_v1> cells;
+  values.reserve(update.processes.size() * kProcessTableColumnCount);
+  cells.reserve(update.processes.size() * kProcessTableColumnCount);
+  const bool memory_available =
+      (update.system.valid_fields & PLAINROOT_SYSTEM_INFO_MEMORY_VALID) != 0 &&
+      update.system.memory_total_bytes != 0;
+  for (const auto &process : update.processes) {
+    values.push_back(format_number(process.pid, 0, 0));
+    values.push_back(
+        plainroot::system_monitor::interface_name_for_display(process.name));
+    values.push_back(process.cpu_valid
+                         ? format_number(process.cpu_percent, 1, 1) + "%"
+                         : "—");
+    if (memory_available) {
+      const double memory_percent =
+          100.0 * static_cast<double>(process.resident_bytes) /
+          static_cast<double>(update.system.memory_total_bytes);
+      values.push_back(format_number(memory_percent, 1, 1) + "%");
+    } else {
+      values.emplace_back("—");
+    }
+    values.emplace_back(1, process.state);
+  }
+  for (const auto &value : values) {
+    plainroot_ui_table_cell_v1 cell{};
+    cell.struct_size = sizeof(cell);
+    cell.utf8 = value.data();
+    cell.utf8_length = static_cast<uint32_t>(value.size());
+    cells.push_back(cell);
+  }
+  const auto result = plainroot_ui_table_set_rows_v1(
+      process_table, cells.data(), static_cast<uint32_t>(update.processes.size()),
+      static_cast<uint32_t>(kProcessTableColumnCount));
+  if (result != PLAINROOT_UI_RESULT_OK) {
+    set_summary("System monitor process status",
+                "Unable to refresh the process list.");
+    return;
+  }
+
+  std::string summary = localized(
+      "System monitor process summary",
+      "Showing %1 of %2 processes by CPU usage");
+  summary = replace_first(std::move(summary), "%1",
+                          format_number(update.processes.size(), 0, 0));
+  summary = replace_first(std::move(summary), "%2",
+                          format_number(update.process_count, 0, 0));
+  set_string("process_summary", summary);
 }
 
 void MonitorApp::rebuild_interface_options() {
@@ -1581,6 +1722,7 @@ void MonitorApp::apply_update(UpdateTask &update) {
                                   update.rates->transmit_bytes_per_second);
   }
   update_summaries(update);
+  update_process_table(update);
   if (!update_graphs())
     set_string("sampling_status", localized("System monitor status",
                                             "A chart could not be refreshed."));

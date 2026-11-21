@@ -55,6 +55,16 @@ return {
         icon = "more",
         page = "network",
       },
+      {
+        id = 5,
+        route_id = "processes",
+        label = {
+          message = "Processes",
+          context = "System monitor navigation destination",
+        },
+        icon = "info",
+        page = "processes",
+      },
     },
   },
   root = {

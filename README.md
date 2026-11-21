@@ -6,10 +6,15 @@ PlainrootDE. It combines host-owned sampling and bounded history with
 reusable Toolkit graph view.
 
 The application displays aggregate CPU usage, used/total/available memory,
-and receive/transmit rates for a selectable network interface. Overview, CPU,
-Memory, and Network destinations use the Toolkit's adaptive navigation host.
-Interactive time-series graphs support pointer and keyboard inspection with
-localized summaries.
+receive/transmit rates for a selectable network interface, and a live process
+table. Overview, CPU, Memory, Network, and Processes destinations use the
+Toolkit's adaptive navigation host. Interactive time-series graphs support
+pointer and keyboard inspection with localized summaries.
+
+The Processes destination lists the 100 highest CPU consumers with PID, process
+name, CPU percentage, resident-memory percentage, and state. CPU usage is
+reported relative to one logical CPU, so a multi-core process can exceed 100%.
+Process sampling reads procfs on the background worker once per second.
 
 Linux interface names remain unchanged for selection and sampling. Invalid
 UTF-8 and control bytes are escaped when names are shown in UI text.
@@ -31,7 +36,8 @@ just run-system-monitor
 The application uses the active PlainrootDE theme when the settings service is
 available. Each destination has a Lua UI document in `data/*.ui.lua`; named
 slots place native graph widgets and the interface selector into those
-documents. Graph declarations are separate `*.graph.lua` files. Lua contains
+documents. The process table is also a native widget attached to a Lua slot.
+Graph declarations are separate `*.graph.lua` files. Lua contains
 presentation only and does not access procfs or retain native handles.
 
 ## Tests
