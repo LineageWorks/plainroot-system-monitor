@@ -1,14 +1,8 @@
-#include "monitor_model.hpp"
-#include "application_manifest.hpp"
-#include "process_sampler.hpp"
-#include "worker_wake.hpp"
-
 #include <plainroot/graph_lua/graph_lua.h>
 #include <plainroot/i18n/i18n.h>
 #include <plainroot/render/text.h>
 #include <plainroot/state/state.h>
 #include <plainroot/storage/storage.h>
-#include <plainroot/system_info/system_info.hpp>
 #include <plainroot/toolkit/toolkit.h>
 #include <plainroot/toolkit_graph/graph_view.h>
 #include <plainroot/toolkit_lua/toolkit_lua.h>
@@ -17,28 +11,34 @@
 
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <chrono>
 #include <cmath>
-#include <cctype>
 #include <cstdio>
 #include <filesystem>
 #include <map>
 #include <memory>
 #include <new>
 #include <optional>
+#include <plainroot/system_info/system_info.hpp>
+#include <stop_token>
 #include <string>
 #include <string_view>
-#include <stop_token>
 #include <system_error>
 #include <thread>
 #include <utility>
 #include <vector>
 
+#include "application_manifest.hpp"
+#include "monitor_model.hpp"
+#include "process_sampler.hpp"
+#include "worker_wake.hpp"
+
 #ifndef PLAINROOT_SYSTEM_MONITOR_SOURCE_DATA_DIR
 #define PLAINROOT_SYSTEM_MONITOR_SOURCE_DATA_DIR "data"
 #endif
 #ifndef PLAINROOT_SYSTEM_MONITOR_INSTALL_DATA_DIR
-#define PLAINROOT_SYSTEM_MONITOR_INSTALL_DATA_DIR                              \
+#define PLAINROOT_SYSTEM_MONITOR_INSTALL_DATA_DIR \
   "/usr/share/plainroot/system-monitor"
 #endif
 
@@ -71,13 +71,14 @@ constexpr std::array<uint32_t, 4> kMemoryCompositionColorRoles{
     PLAINROOT_UI_COLOR_PRIMARY_V3, PLAINROOT_UI_COLOR_SECONDARY_V3,
     PLAINROOT_UI_COLOR_TERTIARY_V3,
     PLAINROOT_UI_COLOR_PRIMARY_CONTAINER_V3};
-
 std::vector<plainroot::system_monitor::GraphSample> network_graph_window(
     std::vector<plainroot::system_monitor::GraphSample> samples) {
   const auto first_visible = std::lower_bound(
       samples.begin(), samples.end(),
       -plainroot::system_monitor::kNetworkGraphWindowSeconds,
-      [](const auto &sample, double minimum_x) { return sample.x < minimum_x; });
+      [](const auto& sample, double minimum_x) {
+        return sample.x < minimum_x;
+      });
   auto retained_begin = first_visible;
   if (retained_begin != samples.begin()) --retained_begin;
   samples.erase(samples.begin(), retained_begin);
@@ -87,22 +88,21 @@ std::vector<plainroot::system_monitor::GraphSample> network_graph_window(
 std::string localized(std::string_view context, std::string_view message) {
   const std::string context_copy(context);
   const std::string message_copy(message);
-  const char *translated = plainroot_i18n_pgettext_v1(
+  const char* translated = plainroot_i18n_pgettext_v1(
       kDomain, context_copy.c_str(), message_copy.c_str());
   return translated == nullptr ? message_copy : translated;
 }
 
-const char *translate_lua_message(void *, const char *message, uint32_t size,
-                                  const char *context, uint32_t context_size,
-                                  uint32_t *translated_size) {
+const char* translate_lua_message(void*, const char* message, uint32_t size,
+                                  const char* context, uint32_t context_size,
+                                  uint32_t* translated_size) {
   if (message == nullptr || context == nullptr || translated_size == nullptr)
     return nullptr;
   try {
     thread_local std::string output;
     output = localized(std::string_view(context, context_size),
                        std::string_view(message, size));
-    if (output.size() > UINT32_MAX)
-      return nullptr;
+    if (output.size() > UINT32_MAX) return nullptr;
     *translated_size = static_cast<uint32_t>(output.size());
     return output.c_str();
   } catch (...) {
@@ -133,17 +133,13 @@ std::string replace_first(std::string text, std::string_view needle,
 }
 
 std::string format_bytes(double bytes) {
-  if (!std::isfinite(bytes) || bytes < 0.0)
-    bytes = 0.0;
+  if (!std::isfinite(bytes) || bytes < 0.0) bytes = 0.0;
   constexpr double kib = 1024.0;
   constexpr double mib = kib * 1024.0;
   constexpr double gib = mib * 1024.0;
-  if (bytes >= gib)
-    return format_number(bytes / gib, 1, 1) + " GiB";
-  if (bytes >= mib)
-    return format_number(bytes / mib, 1, 1) + " MiB";
-  if (bytes >= kib)
-    return format_number(bytes / kib, 1, 1) + " KiB";
+  if (bytes >= gib) return format_number(bytes / gib, 1, 1) + " GiB";
+  if (bytes >= mib) return format_number(bytes / mib, 1, 1) + " MiB";
+  if (bytes >= kib) return format_number(bytes / kib, 1, 1) + " KiB";
   return format_number(bytes, 0, 0) + " B";
 }
 
@@ -159,16 +155,15 @@ std::string format_rate(double bytes_per_second) {
   return format_number(bytes_per_second, 0, 0) + " B/s";
 }
 
-bool add_child(plainroot_ui_widget *parent, plainroot_ui_widget *child) {
+bool add_child(plainroot_ui_widget* parent, plainroot_ui_widget* child) {
   return parent != nullptr && child != nullptr &&
          plainroot_ui_widget_add_child_v1(parent, child) ==
              PLAINROOT_UI_RESULT_OK;
 }
 
-plainroot_state_result_v1
-create_state_store(plainroot_state_store **store,
-                   plainroot_state_key_v1 *paused_key,
-                   plainroot_state_key_v1 *interface_key) {
+plainroot_state_result_v1 create_state_store(
+    plainroot_state_store** store, plainroot_state_key_v1* paused_key,
+    plainroot_state_key_v1* interface_key) {
   const plainroot_state_key_definition_v1 definitions[]{
       {sizeof(plainroot_state_key_definition_v1), kPausedKeyName,
        sizeof(kPausedKeyName) - 1, PLAINROOT_STATE_VALUE_BOOL},
@@ -177,26 +172,22 @@ create_state_store(plainroot_state_store **store,
   };
   auto result = plainroot_state_store_create_v1(
       definitions, std::size(definitions), nullptr, store);
-  if (result != PLAINROOT_STATE_OK)
-    return result;
+  if (result != PLAINROOT_STATE_OK) return result;
   result = plainroot_state_store_get_key_v1(
       *store, kPausedKeyName, sizeof(kPausedKeyName) - 1, paused_key);
   if (result == PLAINROOT_STATE_OK)
     result = plainroot_state_store_get_key_v1(
         *store, kSelectedInterfaceKeyName,
         sizeof(kSelectedInterfaceKeyName) - 1, interface_key);
-  if (result != PLAINROOT_STATE_OK)
-    return result;
+  if (result != PLAINROOT_STATE_OK) return result;
 
-  plainroot_state_snapshot *snapshot = nullptr;
+  plainroot_state_snapshot* snapshot = nullptr;
   result = plainroot_state_store_acquire_snapshot_v1(*store, &snapshot);
-  if (result != PLAINROOT_STATE_OK)
-    return result;
-  plainroot_state_transaction *transaction = nullptr;
+  if (result != PLAINROOT_STATE_OK) return result;
+  plainroot_state_transaction* transaction = nullptr;
   result = plainroot_state_transaction_begin_v1(snapshot, &transaction);
   plainroot_state_snapshot_release_v1(snapshot);
-  if (result != PLAINROOT_STATE_OK)
-    return result;
+  if (result != PLAINROOT_STATE_OK) return result;
   plainroot_state_value_v1 paused{};
   paused.struct_size = sizeof(paused);
   paused.type = PLAINROOT_STATE_VALUE_BOOL;
@@ -221,13 +212,13 @@ create_state_store(plainroot_state_store **store,
   return result;
 }
 
-bool read_state_values(plainroot_state_store *store,
+bool read_state_values(plainroot_state_store* store,
                        plainroot_state_key_v1 paused_key,
-                       plainroot_state_key_v1 interface_key, bool *paused,
-                       std::string *selected_interface) {
+                       plainroot_state_key_v1 interface_key, bool* paused,
+                       std::string* selected_interface) {
   if (store == nullptr || paused == nullptr || selected_interface == nullptr)
     return false;
-  plainroot_state_snapshot *snapshot = nullptr;
+  plainroot_state_snapshot* snapshot = nullptr;
   if (plainroot_state_store_acquire_snapshot_v1(store, &snapshot) !=
       PLAINROOT_STATE_OK)
     return false;
@@ -236,8 +227,7 @@ bool read_state_values(plainroot_state_store *store,
   bool valid = plainroot_state_snapshot_get_v1(snapshot, paused_key, &value) ==
                    PLAINROOT_STATE_OK &&
                value.type == PLAINROOT_STATE_VALUE_BOOL;
-  if (valid)
-    *paused = value.as.boolean != 0;
+  if (valid) *paused = value.as.boolean != 0;
   value = {};
   value.struct_size = sizeof(value);
   const auto selected_result =
@@ -252,18 +242,17 @@ bool read_state_values(plainroot_state_store *store,
   return valid;
 }
 
-bool set_state_text(plainroot_state_store *store, plainroot_state_key_v1 key,
+bool set_state_text(plainroot_state_store* store, plainroot_state_key_v1 key,
                     std::string_view text) {
   for (unsigned attempt = 0; attempt < 4; ++attempt) {
-    plainroot_state_snapshot *snapshot = nullptr;
+    plainroot_state_snapshot* snapshot = nullptr;
     if (plainroot_state_store_acquire_snapshot_v1(store, &snapshot) !=
         PLAINROOT_STATE_OK)
       return false;
-    plainroot_state_transaction *transaction = nullptr;
+    plainroot_state_transaction* transaction = nullptr;
     auto result = plainroot_state_transaction_begin_v1(snapshot, &transaction);
     plainroot_state_snapshot_release_v1(snapshot);
-    if (result != PLAINROOT_STATE_OK)
-      return false;
+    if (result != PLAINROOT_STATE_OK) return false;
     plainroot_state_value_v1 value{};
     value.struct_size = sizeof(value);
     value.type = PLAINROOT_STATE_VALUE_TEXT;
@@ -279,8 +268,7 @@ bool set_state_text(plainroot_state_store *store, plainroot_state_key_v1 key,
     plainroot_state_transaction_release_v1(transaction);
     if (result == PLAINROOT_STATE_OK || result == PLAINROOT_STATE_UNCHANGED)
       return true;
-    if (result != PLAINROOT_STATE_CONFLICT)
-      return false;
+    if (result != PLAINROOT_STATE_CONFLICT) return false;
   }
   return false;
 }
@@ -288,8 +276,7 @@ bool set_state_text(plainroot_state_store *store, plainroot_state_key_v1 key,
 std::filesystem::path data_directory() {
   std::error_code error;
   const std::filesystem::path source(PLAINROOT_SYSTEM_MONITOR_SOURCE_DATA_DIR);
-  if (std::filesystem::is_directory(source, error) && !error)
-    return source;
+  if (std::filesystem::is_directory(source, error) && !error) return source;
   error.clear();
   const std::filesystem::path installed(
       PLAINROOT_SYSTEM_MONITOR_INSTALL_DATA_DIR);
@@ -316,17 +303,17 @@ bool is_network_metric(MetricKind kind) noexcept {
 struct MonitorApp;
 
 struct GraphPanel {
-  MonitorApp *owner = nullptr;
-  plainroot_graph_lua_document *document = nullptr;
-  plainroot_toolkit_graph_view *view = nullptr;
-  plainroot_ui_widget *card = nullptr;
+  MonitorApp* owner = nullptr;
+  plainroot_graph_lua_document* document = nullptr;
+  plainroot_toolkit_graph_view* view = nullptr;
+  plainroot_ui_widget* card = nullptr;
   std::filesystem::path spec_path;
   MetricKind kind = MetricKind::cpu;
   uint32_t core_index = 0;
   std::string title;
   std::string accessible_name;
   std::string accessible_description;
-  const char *source = nullptr;
+  const char* source = nullptr;
 };
 
 struct UpdateTask {
@@ -370,20 +357,20 @@ struct CpuCoreGraph {
 };
 
 struct MonitorApp {
-  plainroot_ui_context *context = nullptr;
-  plainroot_toolkit_application *application = nullptr;
-  plainroot_toolkit_window *window = nullptr;
-  plainroot_toolkit_navigation_host *navigation_host = nullptr;
+  plainroot_ui_context* context = nullptr;
+  plainroot_toolkit_application* application = nullptr;
+  plainroot_toolkit_window* window = nullptr;
+  plainroot_toolkit_navigation_host* navigation_host = nullptr;
   plainroot::system_monitor::ApplicationManifest manifest;
-  std::array<plainroot_toolkit_lua_view *, 6> lua_views{};
-  plainroot_storage_catalog *storage_catalog = nullptr;
-  plainroot_state_store *state_store = nullptr;
+  std::array<plainroot_toolkit_lua_view*, 6> lua_views{};
+  plainroot_storage_catalog* storage_catalog = nullptr;
+  plainroot_state_store* state_store = nullptr;
   plainroot_state_key_v1 paused_key{};
   plainroot_state_key_v1 interface_key{};
-  plainroot_render_text_context *graph_text = nullptr;
-  plainroot_ui_widget *interface_dropdown = nullptr;
-  plainroot_ui_widget *process_table = nullptr;
-  plainroot_ui_widget *storage_table = nullptr;
+  plainroot_render_text_context* graph_text = nullptr;
+  plainroot_ui_widget* interface_dropdown = nullptr;
+  plainroot_ui_widget* process_table = nullptr;
+  plainroot_ui_widget* storage_table = nullptr;
   std::vector<ProcessUsage> process_rows;
   std::size_t process_count = 0;
   uint64_t process_memory_total_bytes = 0;
@@ -394,12 +381,12 @@ struct MonitorApp {
   std::string language = "en";
   uint32_t text_direction = PLAINROOT_UI_TEXT_LTR;
   std::array<GraphPanel, 8> panels{};
-  plainroot_ui_widget *cpu_core_grid = nullptr;
-  plainroot_ui_widget *memory_legend_card = nullptr;
-  std::array<plainroot_ui_widget *, 4> memory_legend_values{};
+  plainroot_ui_widget* cpu_core_grid = nullptr;
+  plainroot_ui_widget* memory_legend_card = nullptr;
+  std::array<plainroot_ui_widget*, 4> memory_legend_values{};
   std::map<uint32_t, std::unique_ptr<CpuCoreGraph>> cpu_core_graphs;
   std::vector<NetworkInterface> interfaces;
-  std::vector<plainroot_ui_widget *> interface_options;
+  std::vector<plainroot_ui_widget*> interface_options;
   History cpu_history;
   History memory_history;
   History swap_history;
@@ -419,22 +406,21 @@ struct MonitorApp {
     }
     if (context != nullptr)
       (void)plainroot_ui_context_dismiss_modal_v1(context);
-    for (auto &panel : panels) {
+    for (auto& panel : panels) {
       if (panel.view != nullptr) {
         plainroot_toolkit_graph_view_destroy_v1(panel.view);
         panel.view = nullptr;
       }
     }
-    for (auto &[core_index, graph] : cpu_core_graphs) {
+    for (auto& [core_index, graph] : cpu_core_graphs) {
       (void)core_index;
       if (graph->panel.view != nullptr) {
         plainroot_toolkit_graph_view_destroy_v1(graph->panel.view);
         graph->panel.view = nullptr;
       }
     }
-    for (auto &view : lua_views) {
-      if (view == nullptr)
-        continue;
+    for (auto& view : lua_views) {
+      if (view == nullptr) continue;
       std::array<char, 256> error{};
       (void)plainroot_toolkit_lua_view_destroy_v1(view, error.data(),
                                                   error.size());
@@ -444,13 +430,13 @@ struct MonitorApp {
       plainroot_render_text_context_destroy(graph_text);
       graph_text = nullptr;
     }
-    for (auto &panel : panels) {
+    for (auto& panel : panels) {
       if (panel.document != nullptr) {
         (void)plainroot_graph_lua_document_destroy_v1(panel.document);
         panel.document = nullptr;
       }
     }
-    for (auto &[core_index, graph] : cpu_core_graphs) {
+    for (auto& [core_index, graph] : cpu_core_graphs) {
       (void)core_index;
       if (graph->panel.document != nullptr) {
         (void)plainroot_graph_lua_document_destroy_v1(graph->panel.document);
@@ -482,36 +468,34 @@ struct MonitorApp {
 
   bool start_worker();
   void stop_worker() {
-    if (!worker.joinable())
-      return;
+    if (!worker.joinable()) return;
     worker.request_stop();
     worker_wake.signal();
     worker.join();
   }
   void sample_loop(std::stop_token token);
-  void apply_update(UpdateTask &update);
-  void update_summaries(const UpdateTask &update);
-  void update_process_table(const UpdateTask &update);
-  void apply_storage_update(const StorageViewSnapshot &update);
+  void apply_update(UpdateTask& update);
+  void update_summaries(const UpdateTask& update);
+  void update_process_table(const UpdateTask& update);
+  void apply_storage_update(const StorageViewSnapshot& update);
   void refresh_process_table();
   bool update_graphs();
   void rebuild_interface_options();
-  void set_string(const char *binding, std::string_view value);
+  void set_string(const char* binding, std::string_view value);
 };
 
-void process_table_sort_changed(void *user_data,
-                                plainroot_ui_widget *table,
+void process_table_sort_changed(void* user_data, plainroot_ui_widget* table,
                                 uint32_t column, uint32_t direction);
 
 std::string memory_composition_category(uint64_t datum_id) {
-  constexpr std::array<const char *, 4> categories{"Used", "Free", "Shared",
+  constexpr std::array<const char*, 4> categories{"Used", "Free", "Shared",
                                                   "Cached"};
   if (datum_id == 0 || datum_id > categories.size()) return {};
   return localized("System monitor memory composition category",
                    categories[static_cast<size_t>(datum_id - 1)]);
 }
 
-std::string selection_summary(const GraphPanel &panel, double x, double y,
+std::string selection_summary(const GraphPanel& panel, double x, double y,
                               uint64_t datum_id) {
   if (panel.kind == MetricKind::memory_composition) {
     std::string summary = localized("Graph slice summary", "%1: %2");
@@ -522,26 +506,26 @@ std::string selection_summary(const GraphPanel &panel, double x, double y,
   const std::string value = format_number(y, 1, 1);
   std::string metric;
   switch (panel.kind) {
-  case MetricKind::cpu:
-    metric = value + "%";
-    break;
-  case MetricKind::cpu_core: {
-    metric = replace_first(
-        localized("System monitor CPU core reading", "Core %1: %2"),
-        "%1", format_number(panel.core_index, 0, 0));
-    metric = replace_first(std::move(metric), "%2", value + "%");
-    break;
-  }
-  case MetricKind::memory:
-  case MetricKind::swap_memory:
-    metric = value + "%";
-    break;
-  case MetricKind::memory_composition:
-    break;
-  case MetricKind::network_download:
-  case MetricKind::network_upload:
-    metric = format_rate(y);
-    break;
+    case MetricKind::cpu:
+      metric = value + "%";
+      break;
+    case MetricKind::cpu_core: {
+      metric = replace_first(
+          localized("System monitor CPU core reading", "Core %1: %2"),
+          "%1", format_number(panel.core_index, 0, 0));
+      metric = replace_first(std::move(metric), "%2", value + "%");
+      break;
+    }
+    case MetricKind::memory:
+    case MetricKind::swap_memory:
+      metric = value + "%";
+      break;
+    case MetricKind::memory_composition:
+      break;
+    case MetricKind::network_download:
+    case MetricKind::network_upload:
+      metric = format_rate(y);
+      break;
   }
   if (std::abs(x) < 0.5)
     return replace_first(localized("Graph selection summary", "%1 now"), "%1",
@@ -553,21 +537,20 @@ std::string selection_summary(const GraphPanel &panel, double x, double y,
   return replace_first(std::move(summary), "%2", format_number(elapsed, 0, 0));
 }
 
-void graph_selection_changed(void *user_data, const char *, size_t,
+void graph_selection_changed(void* user_data, const char*, size_t,
                              uint64_t datum_id, double x, double y) {
-  auto *panel = static_cast<GraphPanel *>(user_data);
-  if (panel == nullptr || panel->owner == nullptr)
-    return;
+  auto* panel = static_cast<GraphPanel*>(user_data);
+  if (panel == nullptr || panel->owner == nullptr) return;
   panel->owner->set_string("graph_selection",
                            selection_summary(*panel, x, y, datum_id));
 }
 
-int graph_format_tick(void *user_data, uint32_t axis, double value,
-                      char *output, size_t capacity, size_t *length) {
+int graph_format_tick(void* user_data, uint32_t axis, double value,
+                      char* output, size_t capacity, size_t* length) {
   if (user_data == nullptr || output == nullptr || capacity == 0 ||
       length == nullptr)
     return 0;
-  auto *panel = static_cast<GraphPanel *>(user_data);
+  auto* panel = static_cast<GraphPanel*>(user_data);
   std::string label;
   if (axis == PLAINROOT_TOOLKIT_GRAPH_VIEW_AXIS_X) {
     if (std::abs(value) < 0.5) {
@@ -585,31 +568,29 @@ int graph_format_tick(void *user_data, uint32_t axis, double value,
   } else {
     label = format_number(value, 0, 0) + "%";
   }
-  if (label.size() >= capacity)
-    return 0;
+  if (label.size() >= capacity) return 0;
   std::copy(label.begin(), label.end(), output);
   output[label.size()] = '\0';
   *length = label.size();
   return 1;
 }
 
-int graph_selection_summary(void *user_data, const char *, size_t,
-                            uint64_t datum_id, double x, double y,
-                            char *output, size_t capacity, size_t *length) {
-  if (user_data == nullptr || output == nullptr || length == nullptr)
-    return 0;
+int graph_selection_summary(void* user_data, const char*, size_t,
+                            uint64_t datum_id,
+                            double x, double y, char* output, size_t capacity,
+                            size_t* length) {
+  if (user_data == nullptr || output == nullptr || length == nullptr) return 0;
   const std::string summary =
-      selection_summary(*static_cast<GraphPanel *>(user_data), x, y, datum_id);
-  if (summary.size() >= capacity)
-    return 0;
+      selection_summary(*static_cast<GraphPanel*>(user_data), x, y, datum_id);
+  if (summary.size() >= capacity) return 0;
   std::copy(summary.begin(), summary.end(), output);
   output[summary.size()] = '\0';
   *length = summary.size();
   return 1;
 }
 
-bool load_graph_panel(MonitorApp &app, GraphPanel &panel,
-                      plainroot_ui_widget *parent) {
+bool load_graph_panel(MonitorApp& app, GraphPanel& panel,
+                      plainroot_ui_widget* parent) {
   std::array<char, 512> error{};
   if (plainroot_graph_lua_document_create_v1(
           panel.spec_path.c_str(), nullptr, &panel.document, error.data(),
@@ -623,9 +604,8 @@ bool load_graph_panel(MonitorApp &app, GraphPanel &panel,
   }
   panel.card =
       plainroot_ui_card_create_v1(app.context, PLAINROOT_UI_CARD_FILLED, 1.0F);
-  if (panel.card == nullptr)
-    return false;
-  auto *title =
+  if (panel.card == nullptr) return false;
+  auto* title =
       plainroot_ui_label_create_v1(app.context, panel.title.data(),
                                    static_cast<uint32_t>(panel.title.size()),
                                    PLAINROOT_UI_COLOR_ON_SURFACE_V3, 0.0F);
@@ -658,7 +638,7 @@ bool load_graph_panel(MonitorApp &app, GraphPanel &panel,
                  error.data());
     return false;
   }
-  auto *card_content = plainroot_ui_box_create_v1(
+  auto* card_content = plainroot_ui_box_create_v1(
       app.context, PLAINROOT_UI_AXIS_VERTICAL, 12.0F, 1.0F);
   return add_child(parent, panel.card) && add_child(panel.card, card_content) &&
          (title == nullptr || add_child(card_content, title)) &&
@@ -666,15 +646,14 @@ bool load_graph_panel(MonitorApp &app, GraphPanel &panel,
                    plainroot_toolkit_graph_view_get_widget_v1(panel.view));
 }
 
-plainroot_ui_widget *make_page(plainroot_ui_context *context) {
+plainroot_ui_widget* make_page(plainroot_ui_context* context) {
   return plainroot_ui_box_create_v1(context, PLAINROOT_UI_AXIS_VERTICAL, 16.0F,
                                     1.0F);
 }
 
-void interface_selection_changed(void *user_data, plainroot_ui_widget *widget) {
-  auto *app = static_cast<MonitorApp *>(user_data);
-  if (app == nullptr || widget == nullptr)
-    return;
+void interface_selection_changed(void* user_data, plainroot_ui_widget* widget) {
+  auto* app = static_cast<MonitorApp*>(user_data);
+  if (app == nullptr || widget == nullptr) return;
   int32_t value = 0;
   uint32_t has_value = 0;
   if (plainroot_ui_dropdown_get_value_v1(widget, &value, &has_value) !=
@@ -693,7 +672,7 @@ void interface_selection_changed(void *user_data, plainroot_ui_widget *widget) {
   }
 }
 
-bool create_network_selector(MonitorApp &app, plainroot_ui_widget *parent) {
+bool create_network_selector(MonitorApp& app, plainroot_ui_widget* parent) {
   const std::string label_text =
       localized("System monitor network interface label", "Network interface");
   const std::string placeholder =
@@ -710,7 +689,7 @@ bool create_network_selector(MonitorApp &app, plainroot_ui_widget *parent) {
     return false;
   const std::string auto_label =
       localized("System monitor network interface option", "Automatic");
-  auto *option = plainroot_ui_list_box_option_create_v1(
+  auto* option = plainroot_ui_list_box_option_create_v1(
       app.context, auto_label.data(), static_cast<uint32_t>(auto_label.size()),
       0, 0.0F);
   if (option == nullptr || !add_child(app.interface_dropdown, option))
@@ -720,13 +699,14 @@ bool create_network_selector(MonitorApp &app, plainroot_ui_widget *parent) {
          PLAINROOT_UI_RESULT_OK;
 }
 
-bool create_process_table(MonitorApp &app, plainroot_ui_widget *parent) {
-  constexpr std::array<const char *, kProcessTableColumnCount> column_messages{
+bool create_process_table(MonitorApp& app, plainroot_ui_widget* parent) {
+  constexpr std::array<const char*, kProcessTableColumnCount> column_messages{
       "PID", "Process", "CPU %", "Memory %", "State"};
   std::array<std::string, kProcessTableColumnCount> headers{};
   std::array<plainroot_ui_table_column_v1, kProcessTableColumnCount> columns{};
-  constexpr std::array<float, kProcessTableColumnCount> weights{
-      0.0F, 3.0F, 1.0F, 1.0F, 0.0F};
+  constexpr std::array<float, kProcessTableColumnCount> weights{0.0F, 3.0F,
+                                                                1.0F, 1.0F,
+                                                                0.0F};
   for (size_t index = 0; index < column_messages.size(); ++index) {
     headers[index] = localized("System monitor process table column",
                                column_messages[index]);
@@ -743,9 +723,9 @@ bool create_process_table(MonitorApp &app, plainroot_ui_widget *parent) {
       app.context, columns.data(), static_cast<uint32_t>(columns.size()),
       accessible_name.data(), static_cast<uint32_t>(accessible_name.size()),
       0.0F);
-  auto *vertical_viewport = plainroot_ui_vertical_scroll_area_create_v1(
+  auto* vertical_viewport = plainroot_ui_vertical_scroll_area_create_v1(
       app.context, 0.0F, 0.0F, 1.0F);
-  auto *horizontal_viewport =
+  auto* horizontal_viewport =
       plainroot_ui_horizontal_scroll_area_create_v1(app.context, 0.0F, 1.0F);
   return app.process_table != nullptr && vertical_viewport != nullptr &&
          horizontal_viewport != nullptr &&
@@ -1025,15 +1005,15 @@ bool create_storage_table(MonitorApp& app, plainroot_ui_widget* parent) {
          add_child(parent, vertical_viewport);
 }
 
-void lua_boolean_changed(void *user_data, const char *binding,
+void lua_boolean_changed(void* user_data, const char* binding,
                          uint32_t binding_length, uint32_t checked);
 
-bool create_memory_legend(MonitorApp &app, plainroot_ui_widget *parent) {
-  constexpr std::array<const char *, 4> categories{"Used", "Free", "Shared",
+bool create_memory_legend(MonitorApp& app, plainroot_ui_widget* parent) {
+  constexpr std::array<const char*, 4> categories{"Used", "Free", "Shared",
                                                   "Cached"};
   app.memory_legend_card = plainroot_ui_card_create_v1(
       app.context, PLAINROOT_UI_CARD_FILLED, 1.0F);
-  auto *content = plainroot_ui_box_create_v1(
+  auto* content = plainroot_ui_box_create_v1(
       app.context, PLAINROOT_UI_AXIS_VERTICAL, 12.0F, 1.0F);
   if (app.memory_legend_card == nullptr || content == nullptr ||
       !add_child(parent, app.memory_legend_card) ||
@@ -1043,15 +1023,15 @@ bool create_memory_legend(MonitorApp &app, plainroot_ui_widget *parent) {
   for (size_t index = 0; index < categories.size(); ++index) {
     const auto label_text = localized("System monitor memory composition category",
                                       categories[index]);
-    auto *row = plainroot_ui_box_create_v1(
+    auto* row = plainroot_ui_box_create_v1(
         app.context, PLAINROOT_UI_AXIS_HORIZONTAL, 12.0F, 0.0F);
-    auto *swatch = plainroot_ui_box_create_v1(
+    auto* swatch = plainroot_ui_box_create_v1(
         app.context, PLAINROOT_UI_AXIS_VERTICAL, 0.0F, 0.0F);
-    auto *label = plainroot_ui_label_create_v1(
+    auto* label = plainroot_ui_label_create_v1(
         app.context, label_text.data(), static_cast<uint32_t>(label_text.size()),
         PLAINROOT_UI_COLOR_ON_SURFACE_V3, 1.0F);
     constexpr char value_placeholder[] = "—";
-    auto *value = plainroot_ui_label_create_v1(
+    auto* value = plainroot_ui_label_create_v1(
         app.context, value_placeholder, sizeof(value_placeholder) - 1,
         PLAINROOT_UI_COLOR_ON_SURFACE_VARIANT_V3, 0.0F);
     if (row == nullptr || swatch == nullptr || label == nullptr ||
@@ -1075,16 +1055,16 @@ bool create_memory_legend(MonitorApp &app, plainroot_ui_widget *parent) {
   return true;
 }
 
-bool create_graph_pages(MonitorApp &app) {
-  const auto tr = [](const char *context, const char *text) {
+bool create_graph_pages(MonitorApp& app) {
+  const auto tr = [](const char* context, const char* text) {
     return localized(context, text);
   };
-  auto *overview_page = make_page(app.context);
-  auto *cpu_page = make_page(app.context);
-  auto *memory_page = make_page(app.context);
-  auto *network_page = make_page(app.context);
-  auto *processes_page = make_page(app.context);
-  auto *storage_page = make_page(app.context);
+  auto* overview_page = make_page(app.context);
+  auto* cpu_page = make_page(app.context);
+  auto* memory_page = make_page(app.context);
+  auto* network_page = make_page(app.context);
+  auto* processes_page = make_page(app.context);
+  auto* storage_page = make_page(app.context);
   if (overview_page == nullptr || cpu_page == nullptr ||
       memory_page == nullptr || network_page == nullptr ||
       processes_page == nullptr || storage_page == nullptr)
@@ -1107,15 +1087,14 @@ bool create_graph_pages(MonitorApp &app) {
                  manifest_error.c_str());
     return false;
   }
-  const auto create_lua_view = [&](size_t index, plainroot_ui_widget *page,
+  const auto create_lua_view = [&](size_t index, plainroot_ui_widget* page,
                                    std::string_view resource_id) {
-    const auto *path = app.manifest.view_path(resource_id);
-    if (path == nullptr)
-      return false;
+    const auto* path = app.manifest.view_path(resource_id);
+    if (path == nullptr) return false;
     if (plainroot_toolkit_lua_view_create_v1(
             app.context, page, path->c_str(), &view_options,
-            &app.lua_views[index], error.data(), error.size()) !=
-        PLAINROOT_TOOLKIT_LUA_RESULT_OK) {
+            &app.lua_views[index], error.data(),
+            error.size()) != PLAINROOT_TOOLKIT_LUA_RESULT_OK) {
       std::fprintf(stderr, "plainroot-system-monitor: %s: %s\n",
                    localized("System monitor error",
                              "Unable to load the monitor interface.")
@@ -1136,7 +1115,7 @@ bool create_graph_pages(MonitorApp &app) {
           error.size()) != PLAINROOT_TOOLKIT_LUA_RESULT_OK)
     return false;
 
-  const auto slot = [&](size_t view_index, const char *id) {
+  const auto slot = [&](size_t view_index, const char* id) {
     return plainroot_toolkit_lua_view_get_slot_v1(
         app.lua_views[view_index], id,
         static_cast<uint32_t>(std::char_traits<char>::length(id)));
@@ -1170,11 +1149,11 @@ bool create_graph_pages(MonitorApp &app) {
       tr("Accessible graph description",
          "Memory usage percentage for the last five minutes. Use arrow keys to "
          "inspect samples.");
-  const std::string memory_composition_description = tr(
-      "Accessible graph description",
-      "Memory composition by used, free, shared, and cached bytes. Shared is "
-      "subtracted from cached to avoid counting it twice; used is the "
-      "remaining total. Use arrow keys to inspect slices.");
+  const std::string memory_composition_description =
+      tr("Accessible graph description",
+         "Memory composition by used, free, shared, and cached bytes. Shared is "
+         "subtracted from cached to avoid counting it twice; used is the "
+         "remaining total. Use arrow keys to inspect slices.");
   const std::string swap_description =
       tr("Accessible graph description",
          "Swap usage percentage for the last five minutes. Use arrow keys to "
@@ -1187,19 +1166,19 @@ bool create_graph_pages(MonitorApp &app) {
       tr("Accessible graph name", "Network download rate history");
   const std::string upload_name =
       tr("Accessible graph name", "Network upload rate history");
-  const std::string download_description = tr(
-      "Accessible graph description",
-      "Network download rate for the selected interface over the last 90 "
-      "seconds. Use arrow keys to inspect samples.");
-  const std::string upload_description = tr(
-      "Accessible graph description",
-      "Network upload rate for the selected interface over the last 90 "
-      "seconds. Use arrow keys to inspect samples.");
+  const std::string download_description =
+      tr("Accessible graph description",
+         "Network download rate for the selected interface over the last 90 "
+         "seconds. Use arrow keys to inspect samples.");
+  const std::string upload_description =
+      tr("Accessible graph description",
+         "Network upload rate for the selected interface over the last 90 "
+         "seconds. Use arrow keys to inspect samples.");
   auto init_panel = [&](std::size_t index, MetricKind kind,
-                        const std::filesystem::path &spec,
-                        const std::string &title, const std::string &name,
-                        const std::string &description, const char *source) {
-    auto &panel = app.panels[index];
+                        const std::filesystem::path& spec,
+                        const std::string& title, const std::string& name,
+                        const std::string& description, const char* source) {
+    auto& panel = app.panels[index];
     panel.owner = &app;
     panel.kind = kind;
     panel.spec_path = spec;
@@ -1229,15 +1208,13 @@ bool create_graph_pages(MonitorApp &app) {
              memory_composition_title, memory_composition_name,
              memory_composition_description, kMemoryCompositionSource);
   if (!load_graph_panel(app, app.panels[0], slot(0, "overview_cpu_graph")) ||
-      !load_graph_panel(app, app.panels[1],
-                        slot(0, "overview_memory_graph")) ||
+      !load_graph_panel(app, app.panels[1], slot(0, "overview_memory_graph")) ||
       !load_graph_panel(app, app.panels[2], slot(1, "cpu_graph")) ||
       !load_graph_panel(app, app.panels[3], slot(2, "memory_graph")) ||
       !create_network_selector(app, slot(3, "network_interface_selector")) ||
       !load_graph_panel(app, app.panels[4],
                         slot(3, "network_download_graph")) ||
-      !load_graph_panel(app, app.panels[5],
-                        slot(3, "network_upload_graph")) ||
+      !load_graph_panel(app, app.panels[5], slot(3, "network_upload_graph")) ||
       !load_graph_panel(app, app.panels[6], slot(2, "swap_graph")) ||
       !load_graph_panel(app, app.panels[7],
                         slot(2, "memory_composition_graph")) ||
@@ -1254,9 +1231,8 @@ bool create_graph_pages(MonitorApp &app) {
 
   plainroot_toolkit_lua_navigation_manifest_v1 navigation{};
   navigation.struct_size = sizeof(navigation);
-  if (plainroot_toolkit_lua_view_get_navigation_v1(app.lua_views[0],
-                                                    &navigation) !=
-          PLAINROOT_TOOLKIT_LUA_RESULT_OK ||
+  if (plainroot_toolkit_lua_view_get_navigation_v1(
+          app.lua_views[0], &navigation) != PLAINROOT_TOOLKIT_LUA_RESULT_OK ||
       navigation.destination_count == 0 ||
       navigation.application_title_utf8 == nullptr ||
       navigation.open_navigation_utf8 == nullptr ||
@@ -1280,9 +1256,11 @@ bool create_graph_pages(MonitorApp &app) {
           app.navigation_host, &adaptive) != PLAINROOT_TOOLKIT_RESULT_OK)
     return false;
 
-  const std::pair<std::string_view, plainroot_ui_widget *> pages[]{
-      {"overview", overview_page}, {"cpu", cpu_page},
-      {"memory", memory_page},   {"network", network_page},
+  const std::pair<std::string_view, plainroot_ui_widget*> pages[]{
+      {"overview", overview_page},
+      {"cpu", cpu_page},
+      {"memory", memory_page},
+      {"network", network_page},
       {"processes", processes_page},
       {"storage", storage_page},
   };
@@ -1301,16 +1279,16 @@ bool create_graph_pages(MonitorApp &app) {
                                    destination.page_id_length);
     const std::string_view route_id(destination.route_id_utf8,
                                     destination.route_id_length);
-    const auto *route_view = app.manifest.route_view_id(route_id);
+    const auto* route_view = app.manifest.route_view_id(route_id);
     const auto page = std::find_if(
         std::begin(pages), std::end(pages),
-        [page_id](const auto &entry) { return entry.first == page_id; });
+        [page_id](const auto& entry) { return entry.first == page_id; });
     if (route_view == nullptr || *route_view != page_id ||
         page == std::end(pages) ||
         plainroot_toolkit_navigation_host_add_destination_v2(
             app.navigation_host, destination.destination_id,
-            destination.label_utf8, destination.label_length,
-            destination.icon, page->second) != PLAINROOT_TOOLKIT_RESULT_OK)
+            destination.label_utf8, destination.label_length, destination.icon,
+            page->second) != PLAINROOT_TOOLKIT_RESULT_OK)
       return false;
     if (route_id == app.manifest.initial_route())
       start_destination_id = destination.destination_id;
@@ -1321,7 +1299,7 @@ bool create_graph_pages(MonitorApp &app) {
              PLAINROOT_TOOLKIT_RESULT_OK;
 }
 
-bool ensure_cpu_core_graph(MonitorApp &app, uint32_t core_index) {
+bool ensure_cpu_core_graph(MonitorApp& app, uint32_t core_index) {
   try {
     auto found = app.cpu_core_graphs.find(core_index);
     if (found == app.cpu_core_graphs.end()) {
@@ -1334,9 +1312,9 @@ bool ensure_cpu_core_graph(MonitorApp &app, uint32_t core_index) {
       found = app.cpu_core_graphs.emplace(core_index, std::move(graph)).first;
     }
 
-    auto &graph = *found->second;
+    auto& graph = *found->second;
     graph.online = true;
-    auto &panel = graph.panel;
+    auto& panel = graph.panel;
     if (!graph.ready) {
       if (panel.document != nullptr || panel.view != nullptr) {
         graph.online = false;
@@ -1370,18 +1348,16 @@ bool ensure_cpu_core_graph(MonitorApp &app, uint32_t core_index) {
   }
 }
 
-plainroot_render_text_context *
-create_graph_text_context(plainroot_toolkit_font_set *font_set) {
-  if (font_set == nullptr)
-    return nullptr;
+plainroot_render_text_context* create_graph_text_context(
+    plainroot_toolkit_font_set* font_set) {
+  if (font_set == nullptr) return nullptr;
   std::vector<plainroot_render_text_font_source_v1> faces;
   const auto count = plainroot_toolkit_font_set_face_count(font_set);
   faces.reserve(count);
   for (std::size_t index = 0; index < count; ++index) {
     plainroot_toolkit_font_face_info_v1 info{};
     info.struct_size = sizeof(info);
-    if (!plainroot_toolkit_font_set_face_v1(font_set, index, &info))
-      continue;
+    if (!plainroot_toolkit_font_set_face_v1(font_set, index, &info)) continue;
     plainroot_render_text_font_source_v1 face{};
     face.struct_size = sizeof(face);
     face.font_data = info.font_data;
@@ -1389,8 +1365,7 @@ create_graph_text_context(plainroot_toolkit_font_set *font_set) {
     face.face_index = info.face_index;
     faces.push_back(face);
   }
-  if (faces.empty())
-    return nullptr;
+  if (faces.empty()) return nullptr;
   plainroot_render_text_context_options_v3 options{};
   options.struct_size = sizeof(options);
   options.fonts = faces.data();
@@ -1398,9 +1373,9 @@ create_graph_text_context(plainroot_toolkit_font_set *font_set) {
   return plainroot_render_text_context_create_v3(&options);
 }
 
-plainroot_ui_context *create_ui_context(const char *language,
+plainroot_ui_context* create_ui_context(const char* language,
                                         uint32_t direction,
-                                        plainroot_toolkit_font_set *font_set) {
+                                        plainroot_toolkit_font_set* font_set) {
   plainroot_ui_theme_v3 theme{};
   theme.struct_size = sizeof(theme);
   if (plainroot_ui_theme_default_v3(PLAINROOT_UI_THEME_DARK, &theme) !=
@@ -1428,16 +1403,8 @@ plainroot_ui_context *create_ui_context(const char *language,
 }
 
 struct AppUpdate : UpdateTask {
-  MonitorApp *owner = nullptr;
+  MonitorApp* owner = nullptr;
 };
-
-void destroy_update(void *data) { delete static_cast<AppUpdate *>(data); }
-
-void apply_app_update(void *data) {
-  auto *update = static_cast<AppUpdate *>(data);
-  if (update != nullptr && update->owner != nullptr)
-    update->owner->apply_update(*update);
-}
 
 struct StorageAppUpdate {
   MonitorApp* owner = nullptr;
@@ -1521,9 +1488,9 @@ void post_storage_snapshot(MonitorApp& app, uint64_t* last_revision,
   *last_revision = revision;
 }
 
-void lua_boolean_changed(void *user_data, const char *binding,
+void lua_boolean_changed(void* user_data, const char* binding,
                          uint32_t binding_length, uint32_t checked) {
-  auto *app = static_cast<MonitorApp *>(user_data);
+  auto* app = static_cast<MonitorApp*>(user_data);
   if (app == nullptr || binding == nullptr ||
       std::string_view(binding, binding_length) != "sampling_paused")
     return;
@@ -1536,9 +1503,8 @@ void lua_boolean_changed(void *user_data, const char *binding,
   app->worker_wake.signal();
 }
 
-void dropdown_option_destroy(plainroot_ui_widget *option) {
-  if (option != nullptr)
-    (void)plainroot_ui_widget_destroy_subtree_v1(option);
+void dropdown_option_destroy(plainroot_ui_widget* option) {
+  if (option != nullptr) (void)plainroot_ui_widget_destroy_subtree_v1(option);
 }
 
 bool MonitorApp::start_worker() {
@@ -1556,7 +1522,7 @@ bool MonitorApp::start_worker() {
       }
     });
     return true;
-  } catch (const std::system_error &) {
+  } catch (const std::system_error&) {
     return false;
   }
 }
@@ -1619,35 +1585,32 @@ void MonitorApp::sample_loop(std::stop_token token) {
           std::fprintf(stderr, "plainroot-system-monitor: %s\n",
                        sample_error.c_str());
       } else {
-        auto *update = new (std::nothrow) AppUpdate{};
-        if (update == nullptr)
-          return;
+        auto* update = new (std::nothrow) AppUpdate{};
+        if (update == nullptr) return;
         update->owner = this;
         update->processes_available = processes_available;
         update->process_count = process_count;
         update->processes = std::move(processes);
-        if (system)
-          update->system = *system;
+        if (system) update->system = *system;
         if (cpu_cores) {
           update->cpu_cores_available = true;
           update->cpu_cores_timestamp_ns =
               cpu_cores->timestamp_monotonic_ns;
           std::vector<plainroot::system_monitor::CpuCoreCounter> counters;
           counters.reserve(cpu_cores->cores.size());
-          for (const auto &core : cpu_cores->cores)
+          for (const auto& core : cpu_cores->cores)
             counters.push_back(
                 {core.core_index, core.total_ticks, core.idle_ticks});
           update->cpu_cores = cpu_core_tracker.observe(counters);
         }
         if (network) {
           update->network_timestamp_ns = network->timestamp_monotonic_ns;
-          for (const auto &item : network->interfaces) {
-            if (item.name != "lo")
-              update->interfaces.push_back(item);
+          for (const auto& item : network->interfaces) {
+            if (item.name != "lo") update->interfaces.push_back(item);
           }
           std::vector<NetworkCounter> candidates;
           candidates.reserve(update->interfaces.size());
-          for (const auto &item : update->interfaces) {
+          for (const auto& item : update->interfaces) {
             candidates.push_back({item.interface_index, item.name,
                                   item.receive_bytes, item.transmit_bytes,
                                   network->timestamp_monotonic_ns});
@@ -1673,19 +1636,17 @@ void MonitorApp::sample_loop(std::stop_token token) {
         }
       }
     }
-    post_storage_snapshot(*this, &storage_revision,
-                          &storage_failure_reported, token);
+    post_storage_snapshot(*this, &storage_revision, &storage_failure_reported,
+                          token);
     (void)worker_wake.wait_for_change_for(token, observed_wake,
                                           std::chrono::seconds(1));
   }
 }
 
-void MonitorApp::set_string(const char *binding, std::string_view value) {
-  if (binding == nullptr)
-    return;
-  for (auto *view : lua_views) {
-    if (view == nullptr)
-      continue;
+void MonitorApp::set_string(const char* binding, std::string_view value) {
+  if (binding == nullptr) return;
+  for (auto* view : lua_views) {
+    if (view == nullptr) continue;
     std::array<char, 256> error{};
     const auto result = plainroot_toolkit_lua_view_set_string_v1(
         view, binding,
@@ -1699,7 +1660,7 @@ void MonitorApp::set_string(const char *binding, std::string_view value) {
   }
 }
 
-void MonitorApp::update_summaries(const UpdateTask &update) {
+void MonitorApp::update_summaries(const UpdateTask& update) {
   if ((update.system.valid_fields & PLAINROOT_SYSTEM_INFO_CPU_VALID) != 0) {
     const auto value =
         format_number(update.system.cpu_usage_percent, 1, 1) + "%";
@@ -1771,17 +1732,17 @@ void MonitorApp::update_summaries(const UpdateTask &update) {
     interface_detail = localized("System monitor network detail",
                                  "No network interface available");
   } else {
-    interface_detail = localized("System monitor network detail",
-                                 "Interface: %1");
-    interface_detail = replace_first(
-        std::move(interface_detail), "%1",
-        plainroot::system_monitor::interface_name_for_display(
-            update.interface_name));
+    interface_detail =
+        localized("System monitor network detail", "Interface: %1");
+    interface_detail =
+        replace_first(std::move(interface_detail), "%1",
+                      plainroot::system_monitor::interface_name_for_display(
+                          update.interface_name));
   }
-  std::string receive_detail = localized("System monitor network detail",
-                                         "Receive: %1");
-  std::string send_detail = localized("System monitor network detail",
-                                      "Send: %1");
+  std::string receive_detail =
+      localized("System monitor network detail", "Receive: %1");
+  std::string send_detail =
+      localized("System monitor network detail", "Send: %1");
   const std::string receive_value =
       update.rates.has_value()
           ? format_rate(update.rates->receive_bytes_per_second)
@@ -1790,16 +1751,15 @@ void MonitorApp::update_summaries(const UpdateTask &update) {
       update.rates.has_value()
           ? format_rate(update.rates->transmit_bytes_per_second)
           : "—";
-  receive_detail = replace_first(
-      std::move(receive_detail), "%1", receive_value);
-  send_detail = replace_first(
-      std::move(send_detail), "%1", send_value);
+  receive_detail =
+      replace_first(std::move(receive_detail), "%1", receive_value);
+  send_detail = replace_first(std::move(send_detail), "%1", send_value);
   set_string("network_interface_detail", interface_detail);
   set_string("network_receive_detail", receive_detail);
   set_string("network_send_detail", send_detail);
 }
 
-void MonitorApp::update_process_table(const UpdateTask &update) {
+void MonitorApp::update_process_table(const UpdateTask& update) {
   if (process_table == nullptr) return;
   process_data_available = update.processes_available;
   process_count = update.process_count;
@@ -1925,8 +1885,8 @@ void MonitorApp::refresh_process_table() {
     return 0;
   };
   std::sort(process_rows.begin(), process_rows.end(),
-            [this, &compare_name](const ProcessUsage &left,
-                                  const ProcessUsage &right) {
+            [this, &compare_name](const ProcessUsage& left,
+                                  const ProcessUsage& right) {
               int comparison = 0;
               switch (process_sort_column) {
                 case 0:
@@ -1970,7 +1930,7 @@ void MonitorApp::refresh_process_table() {
   cells.reserve(visible_count * kProcessTableColumnCount);
   const bool memory_available = process_memory_total_bytes != 0;
   for (std::size_t index = 0; index < visible_count; ++index) {
-    const auto &process = process_rows[index];
+    const auto& process = process_rows[index];
     values.push_back(format_number(process.pid, 0, 0));
     values.push_back(
         plainroot::system_monitor::interface_name_for_display(process.name));
@@ -1987,7 +1947,7 @@ void MonitorApp::refresh_process_table() {
     }
     values.emplace_back(1, process.state);
   }
-  for (const auto &value : values) {
+  for (const auto& value : values) {
     plainroot_ui_table_cell_v1 cell{};
     cell.struct_size = sizeof(cell);
     cell.utf8 = value.data();
@@ -2013,8 +1973,7 @@ void MonitorApp::refresh_process_table() {
   set_string("process_summary", summary);
 }
 
-void process_table_sort_changed(void *user_data,
-                                plainroot_ui_widget *table,
+void process_table_sort_changed(void* user_data, plainroot_ui_widget* table,
                                 uint32_t column, uint32_t direction) {
   auto* app = static_cast<MonitorApp*>(user_data);
   if (app == nullptr || table != app->process_table ||
@@ -2028,15 +1987,13 @@ void process_table_sort_changed(void *user_data,
 }
 
 void MonitorApp::rebuild_interface_options() {
-  if (interface_dropdown == nullptr)
-    return;
+  if (interface_dropdown == nullptr) return;
   (void)plainroot_ui_dropdown_set_open_v1(interface_dropdown, 0);
-  for (auto *option : interface_options)
-    dropdown_option_destroy(option);
+  for (auto* option : interface_options) dropdown_option_destroy(option);
   interface_options.clear();
   const std::string auto_label =
       localized("System monitor network interface option", "Automatic");
-  auto *automatic = plainroot_ui_list_box_option_create_v1(
+  auto* automatic = plainroot_ui_list_box_option_create_v1(
       context, auto_label.data(), static_cast<uint32_t>(auto_label.size()), 0,
       0.0F);
   if (automatic != nullptr && add_child(interface_dropdown, automatic))
@@ -2044,12 +2001,11 @@ void MonitorApp::rebuild_interface_options() {
   else if (automatic != nullptr)
     dropdown_option_destroy(automatic);
   for (std::size_t index = 0; index < interfaces.size(); ++index) {
-    const auto &item = interfaces[index];
-    if (index + 1 > static_cast<std::size_t>(INT32_MAX))
-      break;
+    const auto& item = interfaces[index];
+    if (index + 1 > static_cast<std::size_t>(INT32_MAX)) break;
     const auto display_name =
         plainroot::system_monitor::interface_name_for_display(item.name);
-    auto *option = plainroot_ui_list_box_option_create_v1(
+    auto* option = plainroot_ui_list_box_option_create_v1(
         context, display_name.data(),
         static_cast<uint32_t>(display_name.size()),
         static_cast<int32_t>(index + 1), 0.0F);
@@ -2079,10 +2035,10 @@ void MonitorApp::rebuild_interface_options() {
 }
 
 bool MonitorApp::update_graphs() {
-  const auto to_graph_samples = [](const auto &values) {
+  const auto to_graph_samples = [](const auto& values) {
     std::vector<plainroot_graph_lua_sample_v1> result;
     result.reserve(values.size());
-    for (const auto &value : values)
+    for (const auto& value : values)
       result.push_back({value.x, value.y, value.datum_id, value.valid});
     return result;
   };
@@ -2112,10 +2068,9 @@ bool MonitorApp::update_graphs() {
       plainroot::system_monitor::network_rate_axis_max({}, transmit_values);
   bool success = true;
   auto replace_source =
-      [&](GraphPanel &panel, const char *source,
-          const std::vector<plainroot_graph_lua_sample_v1> &samples) {
-        if (source == nullptr || panel.document == nullptr)
-          return;
+      [&](GraphPanel& panel, const char* source,
+          const std::vector<plainroot_graph_lua_sample_v1>& samples) {
+        if (source == nullptr || panel.document == nullptr) return;
         std::array<char, 256> error{};
         const auto result = plainroot_graph_lua_document_set_source_samples_v1(
             panel.document, source, samples.data(), samples.size(),
@@ -2127,9 +2082,8 @@ bool MonitorApp::update_graphs() {
                          error.data());
         }
       };
-  for (auto &panel : panels) {
-    if (panel.document == nullptr || panel.view == nullptr)
-      continue;
+  for (auto& panel : panels) {
+    if (panel.document == nullptr || panel.view == nullptr) continue;
     if (panel.kind == MetricKind::cpu)
       replace_source(panel, panel.source, cpu);
     else if (panel.kind == MetricKind::memory)
@@ -2141,9 +2095,8 @@ bool MonitorApp::update_graphs() {
     else if (panel.kind == MetricKind::swap_memory)
       replace_source(panel, panel.source, swap);
     else if (is_network_metric(panel.kind)) {
-      const auto &samples = panel.kind == MetricKind::network_download
-                                ? receive
-                                : transmit;
+      const auto& samples =
+          panel.kind == MetricKind::network_download ? receive : transmit;
       replace_source(panel, panel.source, samples);
       const auto axis_max = panel.kind == MetricKind::network_download
                                 ? receive_axis_max
@@ -2167,10 +2120,9 @@ bool MonitorApp::update_graphs() {
         std::fprintf(stderr, "plainroot-system-monitor: %s\n", error.data());
     }
   }
-  for (auto &[core_index, graph] : cpu_core_graphs) {
+  for (auto& [core_index, graph] : cpu_core_graphs) {
     (void)core_index;
-    if (!graph->online || !graph->ready)
-      continue;
+    if (!graph->online || !graph->ready) continue;
     const auto values = graph->history.graph_samples();
     const auto samples = to_graph_samples(values);
     replace_source(graph->panel, graph->panel.source, samples);
@@ -2186,7 +2138,7 @@ bool MonitorApp::update_graphs() {
   return success;
 }
 
-void MonitorApp::apply_update(UpdateTask &update) {
+void MonitorApp::apply_update(UpdateTask& update) {
   const auto timestamp = update.system.timestamp_monotonic_ns;
   if ((update.system.valid_fields & PLAINROOT_SYSTEM_INFO_CPU_VALID) != 0)
     (void)cpu_history.append(
@@ -2218,18 +2170,18 @@ void MonitorApp::apply_update(UpdateTask &update) {
   }
 
   if (update.cpu_cores_available) {
-    for (auto &[core_index, graph] : cpu_core_graphs) {
+    for (auto& [core_index, graph] : cpu_core_graphs) {
       (void)core_index;
       graph->online = false;
     }
-    for (const auto &core : update.cpu_cores) {
+    for (const auto& core : update.cpu_cores) {
       if (!ensure_cpu_core_graph(*this, core.core_index)) {
         set_string("sampling_status",
                    localized("System monitor status",
                              "A CPU core chart could not be created."));
         continue;
       }
-      auto &graph = *cpu_core_graphs.at(core.core_index);
+      auto& graph = *cpu_core_graphs.at(core.core_index);
       if (core.valid) {
         (void)graph.history.append(update.cpu_cores_timestamp_ns,
                                    std::clamp(core.usage_percent, 0.0, 100.0));
@@ -2237,7 +2189,7 @@ void MonitorApp::apply_update(UpdateTask &update) {
         graph.history.clear();
       }
     }
-    for (auto &[core_index, graph] : cpu_core_graphs) {
+    for (auto& [core_index, graph] : cpu_core_graphs) {
       (void)core_index;
       if (!graph->online && graph->panel.card != nullptr)
         (void)plainroot_ui_widget_set_visible_v1(graph->panel.card, 0);
@@ -2248,7 +2200,7 @@ void MonitorApp::apply_update(UpdateTask &update) {
       update.interfaces.size() != interfaces.size() ||
       !std::equal(update.interfaces.begin(), update.interfaces.end(),
                   interfaces.begin(), interfaces.end(),
-                  [](const auto &left, const auto &right) {
+                  [](const auto& left, const auto& right) {
                     return left.interface_index == right.interface_index &&
                            left.name == right.name;
                   });
@@ -2273,11 +2225,10 @@ void MonitorApp::apply_update(UpdateTask &update) {
   if (!update_graphs())
     set_string("sampling_status", localized("System monitor status",
                                             "A chart could not be refreshed."));
-  if (window != nullptr)
-    (void)plainroot_toolkit_window_request_redraw(window);
+  if (window != nullptr) (void)plainroot_toolkit_window_request_redraw(window);
 }
 
-bool create_monitor(MonitorApp &monitor) {
+bool create_monitor(MonitorApp& monitor) {
   std::array<char, 512> error{};
   monitor.data_dir = data_directory();
   if (monitor.state_store == nullptr) {
@@ -2289,7 +2240,7 @@ bool create_monitor(MonitorApp &monitor) {
   plainroot_toolkit_font_resolver_options_v1 font_options{};
   font_options.struct_size = sizeof(font_options);
   font_options.language = monitor.language.c_str();
-  auto *font_set = plainroot_toolkit_font_set_create_v1(&font_options);
+  auto* font_set = plainroot_toolkit_font_set_create_v1(&font_options);
   if (font_set == nullptr ||
       plainroot_toolkit_font_set_face_count(font_set) == 0) {
     plainroot_toolkit_font_set_destroy(font_set);
@@ -2299,8 +2250,7 @@ bool create_monitor(MonitorApp &monitor) {
                                       monitor.text_direction, font_set);
   monitor.graph_text = create_graph_text_context(font_set);
   plainroot_toolkit_font_set_destroy(font_set);
-  if (monitor.context == nullptr || monitor.graph_text == nullptr)
-    return false;
+  if (monitor.context == nullptr || monitor.graph_text == nullptr) return false;
 
   plainroot_toolkit_application_options_v1 application_options{};
   application_options.struct_size = sizeof(application_options);
@@ -2338,7 +2288,7 @@ bool create_monitor(MonitorApp &monitor) {
           monitor.context, &navigation_options, &monitor.navigation_host) !=
       PLAINROOT_TOOLKIT_RESULT_OK)
     return false;
-  auto *root =
+  auto* root =
       plainroot_toolkit_navigation_host_get_widget_v1(monitor.navigation_host);
   if (root == nullptr ||
       plainroot_ui_context_set_root_v1(monitor.context, root) !=
@@ -2399,9 +2349,9 @@ bool create_monitor(MonitorApp &monitor) {
   return true;
 }
 
-} // namespace
+}  // namespace
 
-int main(int argc, char **argv) {
+int main(int argc, char** argv) {
   if (argc == 2 && std::string_view(argv[1]) == "--help") {
     std::puts("Usage: plainroot-system-monitor");
     return 0;
@@ -2424,9 +2374,8 @@ int main(int argc, char **argv) {
     return 1;
   }
   MonitorApp monitor;
-  const char *language = plainroot_i18n_language_tag_v1();
-  if (language != nullptr)
-    monitor.language = language;
+  const char* language = plainroot_i18n_language_tag_v1();
+  if (language != nullptr) monitor.language = language;
   monitor.text_direction =
       plainroot_i18n_get_layout_direction_for_tag_v1(
           monitor.language.c_str()) == PLAINROOT_I18N_LAYOUT_DIRECTION_RTL
