@@ -70,6 +70,7 @@ monitor_model_tests = executable(
   'tests/model_test.cpp',
   'src/monitor_model.cpp',
   include_directories: include_directories('src'),
+  build_by_default: get_option('build_tests'),
 )
 test('system monitor bounded histories and network rates', monitor_model_tests)
 
@@ -77,6 +78,7 @@ worker_wake_tests = executable(
   'plainroot-system-monitor-worker-wake-tests',
   'tests/worker_wake_test.cpp',
   include_directories: include_directories('src'),
+  build_by_default: get_option('build_tests'),
 )
 test('system monitor worker wake behavior', worker_wake_tests)
 
@@ -89,6 +91,7 @@ manifest_tests = executable(
   cpp_args: [
     '-DPLAINROOT_SYSTEM_MONITOR_TEST_DATA_DIR="' + source_data_dir + '"',
   ],
+  build_by_default: get_option('build_tests'),
 )
 test('system monitor manifest paths stay in the app bundle', manifest_tests)
 
@@ -101,6 +104,7 @@ responsive_view_tests = executable(
   cpp_args: [
     '-DPLAINROOT_SYSTEM_MONITOR_TEST_DATA_DIR="' + source_data_dir + '"',
   ],
+  build_by_default: get_option('build_tests'),
 )
 test('system monitor responsive layout, text scale, and selector interaction',
      responsive_view_tests)
@@ -115,6 +119,7 @@ view_reload_tests = executable(
   cpp_args: [
     '-DPLAINROOT_SYSTEM_MONITOR_TEST_DATA_DIR="' + source_data_dir + '"',
   ],
+  build_by_default: get_option('build_tests'),
 )
 if get_option('enable_live_tests')
   test('system monitor host state survives Lua view reload', view_reload_tests,
